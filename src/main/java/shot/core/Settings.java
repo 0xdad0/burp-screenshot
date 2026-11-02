@@ -23,6 +23,11 @@ public final class Settings {
     public int width = 900, fontSize = 13, padding = 14, maxBodyLines = 40, borderWidth = 2;
     public String fontFamily = "Consolas", borderColor = "#E02020";
     public boolean wrap = true, rounded = true;
+    // side by side: request pane share in percent (of 2*width), gap in px, same-height panes, max image width (0 = off)
+    public int sideRatio = 50, sideGap = 1, maxTotalWidth = 2400;
+    public boolean sideStretch = true;
+    /** How a highlight that covers several rows (wrapped or multi-line) is drawn. */
+    public Shapes.Style hlStyle = Shapes.Style.RECT;
     // output
     public String outputDir = System.getProperty("user.home") + java.io.File.separator + "burp-screenshots";
     public String filenameTemplate = "{date}_{time}_{host}_{method}_{path}";
@@ -69,6 +74,8 @@ public final class Settings {
         m.put("rules", rl);
         m.put("mode", mode.name()); m.put("format", format.name()); m.put("theme", theme.name());
         m.put("clipboard", clipboard); m.put("save", save); m.put("highlightSelection", highlightSelection);
+        m.put("sideRatio", sideRatio); m.put("sideGap", sideGap); m.put("sideStretch", sideStretch); m.put("maxTotalWidth", maxTotalWidth);
+        m.put("multiLineStyle", hlStyle.name());
         m.put("prettyJson", prettyJson); m.put("colorJson", colorJson);
         m.put("showLabels", showLabels); m.put("requestLabel", requestLabel); m.put("responseLabel", responseLabel);
         m.put("showStatus", showStatus); m.put("statusTemplate", statusTemplate);
@@ -113,6 +120,9 @@ public final class Settings {
         s.obsidianAttachmentsFolder = str(m, "obsidianAttachmentsFolder", s.obsidianAttachmentsFolder);
         s.obsidianNote = str(m, "obsidianNote", s.obsidianNote); s.captionTemplate = str(m, "captionTemplate", s.captionTemplate);
         s.figNext = Math.max(1, i(m, "figNext", s.figNext));
+        s.sideRatio = Math.min(80, Math.max(20, i(m, "sideRatio", s.sideRatio))); s.sideGap = Math.max(0, i(m, "sideGap", s.sideGap));
+        s.sideStretch = b(m, "sideStretch", s.sideStretch); s.maxTotalWidth = Math.max(0, i(m, "maxTotalWidth", s.maxTotalWidth));
+        s.hlStyle = en(Shapes.Style.class, m.get("multiLineStyle"), s.hlStyle);
         s.width = Math.max(200, s.width);
         s.fontSize = Math.max(6, s.fontSize);
         s.padding = Math.max(8, s.padding);

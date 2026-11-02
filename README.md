@@ -31,6 +31,7 @@ editor/viewer and choose:
   save to file, save to Obsidian, highlight current editor selection, "remember these choices in the profile". The chosen
   profile becomes the active one.
 - **Screenshot request/response (quick, defaults)**: no dialog; uses the active profile's defaults.
+- **Screenshot (edit highlights...)**: interactive editor window, see below.
 
 The result of each capture is reported in the Burp event log; warnings (unreadable shared headers file, selection that
 could not be mapped) go to the extension output; failures also to the error output.
@@ -47,6 +48,42 @@ range cannot be mapped (selection inside a removed header, a decoded gzip/deflat
 logs "editor selection could not be mapped ..." and falls back to a literal case-insensitive highlight of each selected
 line (every occurrence in that message).
 
+## Edit and capture window
+
+Menu item **Screenshot (edit highlights...)** (or the "Edit highlights..." button of the capture dialog) opens a window for
+one message. With several rows selected it opens for the first row only and says so in the extension output. It is
+non-modal; all its state is per capture and not persisted, except rules you save explicitly.
+
+- **Panes**: request and response in read-only, selectable monospace panes (font from the active profile) showing the text
+  that will be rendered: headers removed, JSON pretty-printed (if on), tabs expanded, masking applied, profile rule
+  highlights as translucent rule-colored backgrounds. The layout (request only, response only, side by side, stacked) is a
+  combo in the window, initialised from the profile; the live preview honors it.
+- **Manual highlights**: select text with the mouse and press "Highlight selection" (Ctrl+H, or the right-click menu), or
+  tick "Double-click highlights word". Color and border width are chosen in the toolbar (defaults from the profile). A
+  selection over several lines is ONE highlight (one list entry, removed and undone as a unit). They appear immediately as
+  colored rounded borders drawn as one shape in the chosen multi-line style, are listed in the side panel (pane, lines,
+  text, color, width) with Remove, Clear all, Undo and Redo, and clicking one in a pane selects it in the list. The toolbar
+  has a "Multi-line highlights" combo for this capture. They are independent of the rules; untick "Also apply profile rules" to render only the
+  manual ones. A Burp editor selection that started the capture becomes the first manual highlight (exactly the selected
+  characters), instead of the literal fallback rule.
+- **Header toggles**: right-click a header line, "Remove this header for this capture" or "Restore ...". Removed lines stay
+  visible, struck through in red with the removing entry; restored lines are marked `+` in green. "Reset header toggles"
+  clears them. The window also has per-capture switches for masking and JSON pretty-print.
+- **Live preview**: the real renderer output below the panes (about 250 ms debounce, zoom fit width, 100%, 50%).
+- **Save as rule...**: for the selected manual highlight (or the current pane selection) it opens a pre-filled rule form:
+  a header-value rule when the whole value of a header is selected, a cookie rule for a whole cookie value, a JSON field rule
+  for a whole JSON value (with or without the quotes), a parameter rule for a query/form value, otherwise a literal text
+  rule (for a multi-line highlight the suggestion uses its first line only, and the form says so). After confirmation the rule is added to the active profile and saved. With masking on, the suggestion is computed
+  on the masked text, so switch masking off first.
+- **Save / Copy / Save to Obsidian / Cancel**: use the same delivery code as the menu actions (output folder and file name
+  template, clipboard, Obsidian attachments folder, note embed, caption and figure counter). The window stays open after a
+  delivery so you can produce several outputs.
+
+Technically, a manual highlight runs from (line, column) to (line, column) in displayed coordinates and is also anchored to
+the source offsets, so it survives header toggles and pretty-print changes (a highlight on a removed header is hidden, not
+lost). The renderer receives it as explicit per-line pieces that share one group id, so wrapped and multi-line highlights are
+drawn as a single shape.
+
 ## Profiles
 
 The settings tab starts with a profile bar: select, New, Duplicate, Rename, Delete. "Save settings" writes the form into
@@ -54,6 +91,53 @@ the selected profile; selecting a profile makes it active (the quick action and 
 profiles discards unsaved form edits. "Export this profile..." writes its JSON; "Import as new profile..." adds a profile
 named after the file. Profiles are stored in Burp preferences under `profiles.json`. An existing single-profile install
 (`settings.json`, versions 1.0.x) is migrated into a profile called "Default" on first start; the old key is left untouched.
+
+## Settings tab
+
+Sections, top to bottom: Profiles, Output (layout mode as radio buttons with small pictograms, format, theme, clipboard,
+file, folder, file name template, caption), Layout, Side by side, JSON and labels, Headers (removal list and shared
+headers file), Highlights, Masking, Regex tester (collapsible), Obsidian. The action bar (Save settings, Reset to
+defaults, Import, Export) stays visible below the scroll area.
+
+### Highlight rule table
+
+Columns: On, Name, Target, Scope, Regex, Literal, Color, Width, Matches. Cells are edited inline; the color cell opens a
+color chooser (or use "Default color" to clear it). Buttons: Add, Quick add, Duplicate, Delete, Move up, Move down.
+
+- **Literal**: tick it and the Regex cell is matched verbatim (escaped for you), no regex syntax needed.
+- **Validation**: an invalid regex gets a red border on the cell, a tooltip with the error and an inline message under
+  the table. Invalid rules are skipped in the preview and in the output, never fatal. Saving is refused until fixed.
+- **Matches**: number of matches of each rule in the tester samples, updated live.
+- **Quick add** presets (each creates an ordinary, editable rule): header value by name, entire header line by name, cookie
+  value by cookie name, JSON field value by key, form or query parameter by name, literal text, Bearer / JWT token, URL
+  path (request line), status line. Names you type are regex-escaped.
+
+### Regex tester and live preview
+
+Expand "Regex tester and live preview" at the bottom of the Highlights/Masking area. It works on the current unsaved
+form values of the active profile and refreshes about 350 ms after any edit.
+
+- Two editable areas hold a sample request and response (realistic defaults). Buttons: "Load from last captured message"
+  (the last request/response seen by the capture action in this session, disabled until there is one), "Paste from
+  clipboard" (goes to the response area when the text starts with `HTTP/`, else to the request area) and "Reset sample".
+- Tab "Headers and highlights": every header line is shown as kept, or as removed (red, struck through) with the entry
+  that removed it (`profile list: Sec-Fetch-*` or `shared headers file: ...`). Highlighted spans have the rule color as
+  background, masked spans are solid bars, and a legend lists each rule with its match count or its regex error.
+- Tab "Rendered preview": the real renderer output (same code path as a capture), with zoom (fit width, 100%, 50%). It
+  honors the layout mode and all profile settings; notes such as a missing shared headers file or the stacked
+  fallback are shown above the image.
+
+### Layout mode and side by side
+
+The layout mode (request only, response only, side by side, stacked) is a per-profile setting. It is the default of the
+capture dialog, drives the quick action and the tester preview. Side by side adds:
+
+| Setting | Meaning |
+|---|---|
+| Request pane share | Percent of `2 x width` given to the request pane (20 to 80, default 50 = equal). The response pane gets the rest. |
+| Gap | Pixels between the panes (default 1); a thin divider is drawn in it. |
+| Same height | On: one shared divider and equal-height panes. Off: each pane is drawn as a separate card of its natural height. |
+| Fall back to stacked above | If the image width (`2 x width + gap`) would exceed this many pixels, the capture is rendered stacked instead and a note is logged. 0 disables the fallback. Default 2400. |
 
 ## Configuration reference (per profile)
 
@@ -68,6 +152,7 @@ named after the file. Profiles are stored in Burp preferences under `profiles.js
 | Max body lines | Visual body lines kept (0 = unlimited). The rest is replaced by `[... truncated ...]`. Bodies above 256 KiB are cut before decoding. |
 | Default highlight color / border width | Used when a rule has no color/width (default `#E02020`, 2 px). |
 | Rounded borders | Rounded or square highlight rectangles. |
+| Multi-line highlight style | How a highlight that occupies several rows (a match wrapped over rows, a multi-line manual selection or editor selection) is drawn. "Continuous rectangle" (default): one rectangle, the bounding box of all its rows. "Contour outline": one stepped closed outline that hugs the rows with no inner lines. "One box per line": the old behavior. Single-row highlights are identical in all styles. Adjacent non-overlapping highlights are never merged. Can be overridden per capture in the editor window; the tester and live previews follow it. Profiles saved before this setting use the default. |
 | Caption / watermark | Small grey text at the bottom right; supports the file name placeholders. |
 | Pretty-print JSON | Bodies starting with `{` or `[` that parse as valid JSON are re-indented (2 spaces); invalid JSON stays raw. Highlight rules, masking and selection mapping operate on the displayed text. |
 | Color JSON tokens | Keys, strings, numbers and `true/false/null` get distinct colors (valid JSON bodies only; works with or without pretty-print). |
@@ -78,7 +163,7 @@ named after the file. Profiles are stored in Burp preferences under `profiles.js
 | File name template | Placeholders `{date}` (yyyy-MM-dd), `{time}` (HHmmss), `{host}`, `{method}`, `{path}` (without query). Values are sanitised to `[A-Za-z0-9._-]`. Extension is added from the format. |
 | Headers to remove | One entry per line, case-insensitive, whole header name. Plain names support `*` (`Sec-Fetch-*`); prefix `re:` for a regex (`re:^X-(Forwarded\|Real)-.*$`); `#` starts a comment. Defaults: Cookie, Authorization, User-Agent, Accept, Accept-Encoding, Accept-Language, Connection, Upgrade-Insecure-Requests, Sec-Fetch-*, Sec-Ch-Ua*. The start line is never removed. |
 | Shared headers file | Optional path to `{"headers": ["Cookie", "Authorization", "Sec-Fetch-*"]}` (same contract as burp2obsidian). Names are case-insensitive with `*` wildcard. Read again for every screenshot (no caching); a missing or invalid file is logged as a warning and ignored. Removed in addition to the profile's own list. The tab has a button that creates a sample file at the chosen path if it does not exist. |
-| Highlight rules | Columns: enabled, target (REQUEST / RESPONSE / BOTH), scope, regex, optional color `#RRGGBB`, optional width. Scopes: `LINE` (start line and header lines), `NAME` (header name), `VALUE` (header value), `BODY`, `ANY` (everything). Regexes are case-insensitive and matched per logical line. A match that wraps gets one box per visual row. |
+| Highlight rules | Fields: enabled, name, target (REQUEST / RESPONSE / BOTH), scope, regex (or literal text), color `#RRGGBB`, width. Scopes: `LINE` (start line and header lines), `NAME` (header name), `VALUE` (header value), `BODY`, `ANY` (everything). Matching is case-insensitive and per logical line. A match that wraps gets one box per visual row. |
 | Masking | Off by default. Regex matches in the whole message are replaced by a solid bar of the same length before drawing, so the secret is not present in the image. Highlight rules are evaluated on the unmasked text. |
 
 Body handling: binary bodies (NUL or many control bytes) become `[binary N bytes]`. `Content-Encoding` values `gzip`,
@@ -106,5 +191,5 @@ only the image is saved and the counter is untouched. This is independent of "Sa
 
 ## Layout of the code
 
-- `shot.core`: Burp-free logic (`Profiles`, `Settings`, `HeaderFilter`, `Highlighter`, `Prep`, `JsonFmt`, `Layout`, `Names`, `Obsidian`, `Json`, `ShotRenderer`, `Output`).
-- `shot.burp`: Montoya glue (`ScreenshotExtension`, `Menu`, `CaptureDialog`, `SettingsPanel`).
+- `shot.core`: Burp-free logic (`Profiles`, `Settings`, `Rule`, `RulePresets`, `HeaderFilter`, `Highlighter`, `Prep`, `JsonFmt`, `Layout`, `Plan`, `Tester`, `Overrides`, `Manual`, `ManualModel`, `Display`, `Promote`, `Shapes`, `Names`, `Obsidian`, `Json`, `ShotRenderer`, `Output`).
+- `shot.burp`: Montoya glue (`ScreenshotExtension`, `Menu`, `CaptureDialog`, `SettingsPanel`, `RulesPanel`, `TesterPanel`, `EditorWindow`).

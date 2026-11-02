@@ -5,6 +5,9 @@ import java.util.List;
 
 /** Wrapping/truncation of Doc lines into visual lines, independent of any graphics API. */
 public final class Layout {
+    /** Group ids handed out by Layout start here; explicit ids (manual highlight ids, selection) stay below. */
+    public static final int FIRST_AUTO_GID = 1_000_000;
+
     private Layout() {}
 
     /** Pixel width of one character; the renderer plugs in FontMetrics, tests plug in a constant. */
@@ -41,6 +44,8 @@ public final class Layout {
         List<VLine> out = new ArrayList<>();
         int body = 0;
         boolean truncated = false;
+        java.util.IdentityHashMap<Doc.Span, Integer> ids = new java.util.IdentityHashMap<>();
+        int[] next = {FIRST_AUTO_GID};
         outer:
         for (Doc.Line l : doc.lines) {
             List<int[]> segs;
@@ -64,7 +69,11 @@ public final class Layout {
                 List<Doc.Span> sp = new ArrayList<>();
                 for (Doc.Span s : l.spans) {
                     int lo = Math.max(s.start(), seg[0]), hi = Math.min(s.end(), seg[1]);
-                    if (lo < hi) sp.add(new Doc.Span(lo - seg[0], hi - seg[0], s.rgb(), s.width()));
+                    if (lo < hi) {
+                        // pieces of one logical span (wrapped rows, or lines of a multi-line selection) share a group id
+                        int gid = s.gid() >= 0 ? s.gid() : ids.computeIfAbsent(s, k -> next[0]++);
+                        sp.add(new Doc.Span(lo - seg[0], hi - seg[0], s.rgb(), s.width(), s.rule(), gid));
+                    }
                 }
                 String text = l.text.substring(seg[0], seg[1]) + (ell ? "..." : "");
                 out.add(new VLine(l, seg[0], text, sp));

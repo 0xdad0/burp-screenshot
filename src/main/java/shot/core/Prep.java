@@ -9,7 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.function.Predicate;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.InflaterInputStream;
 
@@ -23,7 +22,9 @@ public final class Prep {
     private Prep() {}
 
     /** Per-call extras: shared header globs, additional rules, and the editor selection for this side (all nullable). */
-    public record Ctx(List<String> shared, List<Rule> extra, Sel sel) {}
+    public record Ctx(List<String> shared, List<Rule> extra, Sel sel, Overrides ov) {
+        public Ctx(List<String> shared, List<Rule> extra, Sel sel) { this(shared, extra, sel, null); }
+    }
 
     /** Index where the body starts, or raw.length when there is none; headEnd is returned in [0]. */
     public static int[] split(byte[] raw) {
@@ -38,9 +39,14 @@ public final class Prep {
         Doc doc = new Doc(request);
         int[] sp = split(raw);
         int headEnd = sp[0], bodyStart = sp[1];
-        boolean mapOn = c != null && c.sel() != null;
-        Predicate<String> drop = HeaderFilter.compile(s.removeHeaders);
-        if (c != null && c.shared() != null && !c.shared().isEmpty()) drop = drop.or(HeaderFilter.globs(c.shared()));
+        Overrides ov = c == null ? null : c.ov();
+        boolean mapOn = c != null && (c.sel() != null || (ov != null && (ov.wantMaps || !ov.manual.isEmpty())));
+        boolean pretty = ov != null && ov.pretty != null ? ov.pretty : s.prettyJson;
+        boolean mask = ov != null && ov.mask != null ? ov.mask : s.maskEnabled;
+        boolean rules = ov == null || ov.applyRules;
+        java.util.Map<Integer, Boolean> forced = ov == null ? java.util.Map.of() : ov.headers(request);
+        List<HeaderFilter.Named> drop = HeaderFilter.named(s.removeHeaders, "profile list", false);
+        if (c != null && c.shared() != null) drop.addAll(HeaderFilter.named(c.shared(), "shared headers file", true));
         String encoding = "";
         int pos = 0;
         for (int idx = 0; ; idx++) {
@@ -51,13 +57,23 @@ public final class Prep {
             String h = new String(raw, pos, le - pos, StandardCharsets.UTF_8);
             int col = h.indexOf(':');
             boolean keep = true;
+            String restoredBy = null;
             if (idx == 0) col = -1;
             else if (col > 0) {
                 String name = h.substring(0, col);
                 if (name.equalsIgnoreCase("Content-Encoding")) encoding = h.substring(col + 1).trim().toLowerCase();
-                keep = !drop.test(name);
+                String why = HeaderFilter.why(drop, name);
+                Boolean f = forced.get(idx); // per-capture override: true = removed, false = kept
+                keep = f != null ? !f : why == null;
+                if (!keep) doc.removed.add(new Doc.Removed(doc.lines.size(), h, f != null ? "this capture (manual)" : why, idx, f != null));
+                else if (f != null && why != null) restoredBy = why;
             }
-            if (keep) doc.lines.add(line(h, idx == 0 ? Doc.Kind.START : Doc.Kind.HEADER, col, mapOn ? offsets(h, pos) : null));
+            if (keep) {
+                Doc.Line dl = line(h, idx == 0 ? Doc.Kind.START : Doc.Kind.HEADER, col, mapOn ? offsets(h, pos) : null);
+                dl.hdr = idx;
+                dl.restoredBy = restoredBy;
+                doc.lines.add(dl);
+            }
             if (nl >= headEnd) break;
             pos = nl + 1;
         }
@@ -71,11 +87,12 @@ public final class Prep {
             } else {
                 boolean cut = dec.length > MAX_BODY_BYTES;
                 String text = new String(dec, 0, Math.min(dec.length, MAX_BODY_BYTES), StandardCharsets.UTF_8);
-                int[] cb = mapOn && !decoded ? offsets(text, bodyStart) : null; // char -> raw byte offset
+                // char -> source offset: raw byte offset, or (decoded bodies) a separate namespace above raw.length
+                int[] cb = mapOn ? offsets(text, decoded ? raw.length + 1 : bodyStart) : null;
                 String disp = text;
                 int[] dm = cb;
-                JsonFmt.Pretty pj = (s.prettyJson || s.colorJson) && JsonFmt.looksLikeJson(text) ? JsonFmt.pretty(text) : null;
-                if (pj != null && s.prettyJson) {
+                JsonFmt.Pretty pj = (pretty || s.colorJson) && JsonFmt.looksLikeJson(text) ? JsonFmt.pretty(text) : null;
+                if (pj != null && pretty) {
                     disp = pj.text();
                     if (cb != null) {
                         dm = new int[disp.length()];
@@ -105,14 +122,20 @@ public final class Prep {
                 if (cut) doc.lines.add(new Doc.Line(TRUNC_MARKER, Doc.Kind.NOTE, -1));
             }
         }
-        Highlighter.apply(doc, s.rules);
-        if (c != null && c.extra() != null) Highlighter.apply(doc, c.extra());
-        if (mapOn && !Highlighter.select(doc, c.sel().start(), c.sel().end())) {
+        if (rules) {
+            Highlighter.apply(doc, s.rules);
+            if (c != null && c.extra() != null) Highlighter.apply(doc, c.extra(), false);
+        }
+        if (c != null && c.sel() != null && !Highlighter.select(doc, c.sel().start(), c.sel().end())) {
             doc.selectionNote = "editor selection could not be mapped to the displayed text (hidden header, decoded body or "
                     + "out of range); fell back to literal per-line highlight";
-            Highlighter.apply(doc, c.sel().fallback());
+            Highlighter.apply(doc, c.sel().fallback(), false);
         }
-        if (s.maskEnabled) Highlighter.mask(doc, s.maskPatterns);
+        if (ov != null && !ov.manual.isEmpty()) { // manual highlights: re-anchored on the source offsets, then explicit spans
+            doc.manual = Manual.resolve(doc, ov.manual);
+            Manual.apply(doc, doc.manual);
+        }
+        if (mask) Highlighter.mask(doc, s.maskPatterns);
         return doc;
     }
 

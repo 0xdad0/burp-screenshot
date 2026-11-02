@@ -9,7 +9,7 @@ import java.awt.*;
 
 /** Small modal dialog pre-filled from a profile (selectable). Returns null on cancel. */
 final class CaptureDialog {
-    record Result(String profile, Opts opts, boolean saveAsDefault) {}
+    record Result(String profile, Opts opts, boolean saveAsDefault, boolean edit) {}
 
     private CaptureDialog() {}
 
@@ -50,8 +50,8 @@ final class CaptureDialog {
 
         final Result[] out = new Result[1];
         JButton ok = new JButton("Capture"), cancel = new JButton("Cancel");
-        ok.addActionListener(a -> {
-            if (!clip.isSelected() && !save.isSelected() && !obs.isSelected()) {
+        java.util.function.Consumer<Boolean> finish = editMode -> {
+            if (!clip.isSelected() && !save.isSelected() && !obs.isSelected() && !editMode) {
                 JOptionPane.showMessageDialog(dlg, "Select at least one of clipboard / file / Obsidian.");
                 return;
             }
@@ -61,12 +61,16 @@ final class CaptureDialog {
             o.theme = (Settings.Theme) theme.getSelectedItem();
             o.clipboard = clip.isSelected(); o.save = save.isSelected(); o.obsidian = obs.isSelected();
             o.highlightSelection = sel.isSelected();
-            out[0] = new Result((String) prof.getSelectedItem(), o, def.isSelected());
+            out[0] = new Result((String) prof.getSelectedItem(), o, def.isSelected(), editMode);
             dlg.dispose();
-        });
+        };
+        JButton edit = new JButton("Edit highlights...");
+        edit.setToolTipText("Open the interactive editor: manual highlights, per-capture header toggles and a live preview");
+        edit.addActionListener(a -> finish.accept(true));
+        ok.addActionListener(a -> finish.accept(false));
         cancel.addActionListener(a -> dlg.dispose());
         JPanel bp = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        bp.add(cancel); bp.add(ok);
+        bp.add(cancel); bp.add(edit); bp.add(ok);
         dlg.getContentPane().add(p, BorderLayout.CENTER);
         dlg.getContentPane().add(bp, BorderLayout.SOUTH);
         dlg.getRootPane().setDefaultButton(ok);

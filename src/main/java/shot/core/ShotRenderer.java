@@ -41,12 +41,14 @@ public final class ShotRenderer {
             boolean isReq = side == 0;
             byte[] raw = isReq ? req : res;
             if (!(isReq ? wantReq : wantRes) || raw == null || raw.length == 0) continue;
-            Doc d = Prep.prepare(raw, isReq, s, new Prep.Ctx(shared, extra, sel != null && sel.request() == isReq ? sel : null));
+            Doc d = Prep.prepare(raw, isReq, s, new Prep.Ctx(shared, extra, sel != null && sel.request() == isReq ? sel : null, o.overrides));
             if (d.selectionNote != null) o.notes.add(d.selectionNote);
             docs.add(d);
         }
         if (docs.isEmpty()) throw new IllegalArgumentException("Nothing to render for mode " + o.mode + " (message missing)");
-        boolean side = o.mode == Settings.Mode.SIDE && docs.size() == 2;
+        Plan plan = Plan.of(s, docs.size(), o.mode);
+        if (plan.fellBack()) o.notes.add("side by side would be " + (2 * s.width + Math.max(0, s.sideGap)) + " px wide (max " + s.maxTotalWidth + "); using stacked");
+        boolean side = plan.side();
 
         Palette pal = o.theme == Settings.Theme.DARK ? DARK : LIGHT;
         Font font = font(s.fontFamily, s.fontSize);
@@ -56,23 +58,23 @@ public final class ShotRenderer {
         FontMetrics fm = g0.getFontMetrics(font);
         g0.dispose();
 
-        int pad = s.padding, textW = s.width - 2 * pad, lineH = fm.getHeight() + 6, barH = lineH + 4;
+        int pad = s.padding, lineH = fm.getHeight() + 6, barH = lineH + 4;
         int n = docs.size();
         List<List<Layout.VLine>> panels = new ArrayList<>();
         int[] bar = new int[n], ph = new int[n];
         String[] label = new String[n], status = new String[n];
         for (int i = 0; i < n; i++) {
             Doc d = docs.get(i);
-            panels.add(Layout.layout(d, fm::charWidth, textW, s.wrap, s.maxBodyLines));
+            panels.add(Layout.layout(d, fm::charWidth, plan.widths()[i] - 2 * pad, s.wrap, s.maxBodyLines));
             label[i] = s.showLabels ? (d.request ? s.requestLabel : s.responseLabel) : "";
             status[i] = !d.request && s.showStatus ? status(res, s.statusTemplate, ctx) : "";
             bar[i] = label[i].isEmpty() && status[i].isEmpty() ? 0 : barH;
             ph[i] = bar[i] + 2 * pad + Math.max(1, panels.get(i).size()) * lineH;
         }
-        int w, h;
-        if (side) { w = 2 * s.width + 1; h = Math.max(ph[0], ph[1]); }
-        else if (n == 2) { w = s.width; h = ph[0] + ph[1] + 1; }
-        else { w = s.width; h = ph[0]; }
+        int w = plan.imageWidth(), h;
+        if (side) h = Math.max(ph[0], ph[1]);
+        else if (n == 2) h = ph[0] + ph[1] + 1;
+        else h = ph[0];
 
         String caption = s.watermark == null ? "" : Names.fill(s.watermark, ctx).trim();
         Font small = font.deriveFont(Math.max(8f, s.fontSize - 2f));
@@ -84,12 +86,16 @@ public final class ShotRenderer {
         g.setColor(new Color(pal.bg));
         g.fillRect(0, 0, w, h + capH);
         for (int i = 0; i < n; i++) {
-            int ox = side ? i * (s.width + 1) : 0, oy = side || i == 0 ? 0 : ph[0] + 1;
-            if (bar[i] > 0) drawBar(g, font, fm, pal, ox, oy, s.width, bar[i], pad, label[i], status[i]);
-            drawPanel(g, font, fm, panels.get(i), ox, oy + bar[i], s, pal, lineH);
+            int ox = side && i == 1 ? plan.widths()[0] + plan.gap() : 0, oy = side || i == 0 ? 0 : ph[0] + 1;
+            if (bar[i] > 0) drawBar(g, font, fm, pal, ox, oy, plan.widths()[i], bar[i], pad, label[i], status[i]);
+            drawPanel(g, font, fm, panels.get(i), ox, oy + bar[i], s, pal, lineH, o.style != null ? o.style : s.hlStyle);
         }
         g.setColor(new Color(pal.sep));
-        if (side) g.fillRect(s.width, 0, 1, h);
+        if (side && s.sideStretch && plan.gap() >= 1) g.fillRect(plan.widths()[0] + (plan.gap() - 1) / 2, 0, 1, h);
+        if (side && !s.sideStretch) { // separate cards of natural height
+            g.drawRect(0, 0, plan.widths()[0] - 1, ph[0] - 1);
+            g.drawRect(plan.widths()[0] + plan.gap(), 0, plan.widths()[1] - 1, ph[1] - 1);
+        }
         if (n == 2 && !side) g.fillRect(0, ph[0], w, 1);
         if (capH > 0) {
             g.setFont(small);
@@ -139,7 +145,7 @@ public final class ShotRenderer {
     }
 
     /** Requested family, or Monospaced when it is not installed (Java silently substitutes Dialog otherwise). */
-    static Font font(String family, int size) {
+    public static Font font(String family, int size) {
         Font f = new Font(family, Font.PLAIN, size);
         return f.getFamily().equalsIgnoreCase(family.trim()) ? f : new Font(Font.MONOSPACED, Font.PLAIN, size);
     }
@@ -160,7 +166,7 @@ public final class ShotRenderer {
     }
 
     private static void drawPanel(Graphics2D g, Font font, FontMetrics fm, List<Layout.VLine> lines, int ox, int oy,
-                                  Settings s, Palette pal, int lineH) {
+                                  Settings s, Palette pal, int lineH, Shapes.Style style) {
         g.setFont(font);
         int asc = fm.getAscent(), fh = fm.getHeight();
         int defRgb = Highlighter.parseColor(s.borderColor, 0xE02020);
@@ -186,15 +192,24 @@ public final class ShotRenderer {
                     g.drawString(t.substring(k, e), xs[k], base);
                 }
             }
-            // highlight borders (per visual line, so wrapped matches get one box per row)
-            for (Doc.Span sp : v.spans()) {
-                int bw = sp.width() > 0 ? sp.width() : s.borderWidth;
-                int rgb = sp.rgb() >= 0 ? sp.rgb() : defRgb;
-                int a = xs[Math.min(sp.start(), len)], b = xs[Math.min(sp.end(), len)];
-                g.setColor(new Color(rgb));
-                g.setStroke(new BasicStroke(bw, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                double arc = s.rounded ? 8 : 0;
-                g.draw(new RoundRectangle2D.Double(a - 3, top + 1, b - a + 6, fh + 4, arc, arc));
+        }
+        // highlight shapes: ONE shape per logical span (a wrapped match or a multi-line selection is not split) in the chosen style
+        for (Shapes.Placed p : Shapes.place(lines, fm::charWidth, style, ox + s.padding, oy + s.padding, lineH, 1, fh + 4, 3)) {
+            int bw = p.width() > 0 ? p.width() : s.borderWidth;
+            g.setColor(new Color(p.rgb() >= 0 ? p.rgb() : defRgb));
+            g.setStroke(new BasicStroke(bw, BasicStroke.CAP_ROUND, s.rounded ? BasicStroke.JOIN_ROUND : BasicStroke.JOIN_MITER));
+            double arc = s.rounded ? 8 : 0;
+            if (p.geo().polygon() != null) {
+                java.awt.geom.Path2D.Double path = new java.awt.geom.Path2D.Double();
+                boolean first = true;
+                for (Shapes.Pt pt : p.geo().polygon()) {
+                    if (first) path.moveTo(pt.x(), pt.y()); else path.lineTo(pt.x(), pt.y());
+                    first = false;
+                }
+                path.closePath();
+                g.draw(path);
+            } else {
+                for (Shapes.Rect r : p.geo().rects()) g.draw(new RoundRectangle2D.Double(r.x(), r.y(), r.w(), r.h(), arc, arc));
             }
         }
     }

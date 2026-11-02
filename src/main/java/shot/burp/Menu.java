@@ -15,10 +15,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
-/** Context menu: "Screenshot request/response" (dialog) and a quick variant using the active profile. */
+/**
+ * Context menu: "Screenshot request/response" (dialog), a quick variant using the active profile, and
+ * "Screenshot (edit highlights...)" which opens the interactive editor window (first row only when several are selected).
+ */
 final class Menu implements ContextMenuItemsProvider {
     private static final int MAX_ROWS = 25;
     private final ScreenshotExtension ext;
+
+    private record Job(byte[] req, byte[] res, Map<String, String> ctx) {}
 
     Menu(ScreenshotExtension ext) { this.ext = ext; }
 
@@ -49,11 +54,14 @@ final class Menu implements ContextMenuItemsProvider {
                 s.saveToObsidian = o.obsidian; s.highlightSelection = o.highlightSelection;
             }
             ext.persist(); // also stores the active profile choice
-            run(items, s, r.opts(), fsel);
+            if (r.edit()) edit(items, s, r.opts(), fsel);
+            else run(items, s, r.opts(), fsel);
         });
         JMenuItem quick = new JMenuItem("Screenshot request/response (quick, defaults)");
         quick.addActionListener(a -> run(items, ext.settings(), Opts.from(ext.settings()), fsel));
-        return List.of(dialog, quick);
+        JMenuItem edit = new JMenuItem("Screenshot (edit highlights...)");
+        edit.addActionListener(a -> edit(items, ext.settings(), Opts.from(ext.settings()), fsel));
+        return List.of(dialog, quick, edit);
     }
 
     /** Selection range plus literal per-line fallback rules (used only when exact mapping is impossible). */
@@ -81,25 +89,37 @@ final class Menu implements ContextMenuItemsProvider {
         }
     }
 
+    /** Snapshot of the bytes and name placeholders of one row (taken on the calling thread). */
+    private Job job(HttpRequestResponse rr) {
+        byte[] req = rr.request().toByteArray().getBytes();
+        byte[] res = rr.hasResponse() && rr.response() != null ? rr.response().toByteArray().getBytes() : null;
+        String host = rr.httpService() != null ? rr.httpService().host() : rr.request().httpService().host();
+        Map<String, String> ctx = Names.ctx(LocalDateTime.now(), host, rr.request().method(), rr.request().path());
+        String elapsed = "";
+        try {
+            var t = rr.timingData();
+            if (t.isPresent() && t.get().timeBetweenRequestSentAndEndOfResponse() != null)
+                elapsed = t.get().timeBetweenRequestSentAndEndOfResponse().toMillis() + " ms";
+        } catch (RuntimeException ignored) { }
+        ctx.put("elapsed", elapsed);
+        ext.setLast(req, res);
+        return new Job(req, res, ctx);
+    }
+
+    /** Opens the editor window for the first selected row (a window per row would be unmanageable; says so in the log). */
+    private void edit(List<HttpRequestResponse> items, Settings s, Opts o, Sel sel) {
+        if (items.size() > 1) ext.api().logging().logToOutput("Burp Screenshot: " + items.size() + " rows selected, editor opened for the first one only");
+        Job j = job(items.get(0));
+        String profile = ext.profiles().activeName();
+        EditorWindow w = new EditorWindow(ext.api().userInterface().swingUtils().suiteFrame(), profile, s, j.req(), j.res(), j.ctx(), o,
+                o.highlightSelection ? sel : null, ext::persist, m -> ext.api().logging().logToOutput("Burp Screenshot: " + m));
+        w.setVisible(true);
+    }
+
     private void run(List<HttpRequestResponse> items, Settings s, Opts o, Sel sel) {
         Sel use = o.highlightSelection ? sel : null;
-        // snapshot bytes on the calling thread, render off the EDT
-        record Job(byte[] req, byte[] res, Map<String, String> ctx) {}
         List<Job> jobs = new ArrayList<>();
-        for (HttpRequestResponse rr : items) {
-            byte[] req = rr.request().toByteArray().getBytes();
-            byte[] res = rr.hasResponse() && rr.response() != null ? rr.response().toByteArray().getBytes() : null;
-            String host = rr.httpService() != null ? rr.httpService().host() : rr.request().httpService().host();
-            Map<String, String> ctx = Names.ctx(LocalDateTime.now(), host, rr.request().method(), rr.request().path());
-            String elapsed = "";
-            try {
-                var t = rr.timingData();
-                if (t.isPresent() && t.get().timeBetweenRequestSentAndEndOfResponse() != null)
-                    elapsed = t.get().timeBetweenRequestSentAndEndOfResponse().toMillis() + " ms";
-            } catch (RuntimeException ignored) { }
-            ctx.put("elapsed", elapsed);
-            jobs.add(new Job(req, res, ctx));
-        }
+        for (HttpRequestResponse rr : items) jobs.add(job(rr)); // snapshot on the calling thread, render off the EDT
         Thread t = new Thread(() -> {
             for (Job j : jobs) {
                 try {

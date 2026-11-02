@@ -24,6 +24,13 @@ public class ScreenshotExtension implements BurpExtension {
         api.logging().logToOutput("Burp Screenshot loaded. Active profile: " + profiles.activeName());
     }
 
+    private volatile byte[][] last;
+
+    /** Last request/response seen by a capture action (kept in memory only, for the settings tab tester). */
+    byte[][] lastMessage() { return last; }
+
+    void setLast(byte[] req, byte[] res) { last = new byte[][]{req, res}; }
+
     MontoyaApi api() { return api; }
 
     Profiles profiles() { return profiles; }

@@ -37,6 +37,34 @@ public final class HeaderFilter {
         };
     }
 
+    /** A removal entry with a label saying where it came from (for the tester). */
+    public record Named(Pattern pattern, String label) {}
+
+    /** Compiles entries (glob-only for the shared file); invalid entries and comments are skipped. */
+    public static List<Named> named(List<String> entries, String origin, boolean globOnly) {
+        List<Named> out = new ArrayList<>();
+        for (String e : entries) {
+            if (e.isBlank() || (!globOnly && e.trim().startsWith("#"))) continue;
+            try {
+                Pattern p;
+                if (globOnly) {
+                    StringJoiner j = new StringJoiner(".*");
+                    for (String part : e.trim().split("\\*", -1)) j.add(Pattern.quote(part));
+                    p = Pattern.compile(j.toString(), Pattern.CASE_INSENSITIVE);
+                } else p = pattern(e);
+                out.add(new Named(p, origin + ": " + e.trim()));
+            } catch (RuntimeException ignored) { }
+        }
+        return out;
+    }
+
+    /** Label of the first matching entry, or null if the header name is not removed. */
+    public static String why(List<Named> entries, String headerName) {
+        String n = headerName.trim();
+        for (Named e : entries) if (e.pattern().matcher(n).matches()) return e.label();
+        return null;
+    }
+
     /** Glob-only predicate (case-insensitive, '*' wildcard) for the shared headers file. */
     public static Predicate<String> globs(List<String> names) {
         List<Pattern> ps = new ArrayList<>();

@@ -35,7 +35,7 @@ class CoreTest {
         assertTrue(all.contains("Host: shop.example.com"));
         assertTrue(all.contains("Content-Type: application/json"));
         assertEquals(1, req.lines.get(0).spans.size(), "POST rule on start line");
-        assertEquals(new Doc.Span(0, 5, -1, 0), req.lines.get(0).spans.get(0));
+        assertEquals(new Doc.Span(0, 5, -1, 0, 2), req.lines.get(0).spans.get(0), "span carries the index of its rule");
 
         Doc res = Prep.prepare(Sample.response(), false, s, null);
         Doc.Line server = res.lines.stream().filter(l -> l.text.startsWith("Server:")).findFirst().orElseThrow();
@@ -54,8 +54,8 @@ class CoreTest {
         d.lines.add(l);
         List<Layout.VLine> v = Layout.layout(d, c -> 8, 80, true, 0); // 10 chars per row
         assertEquals(3, v.size());
-        assertEquals(new Doc.Span(8, 10, -1, 0), v.get(0).spans().get(0));
-        assertEquals(new Doc.Span(0, 4, -1, 0), v.get(1).spans().get(0));
+        assertEquals(new Doc.Span(8, 10, -1, 0, -1, Layout.FIRST_AUTO_GID), v.get(0).spans().get(0));
+        assertEquals(new Doc.Span(0, 4, -1, 0, -1, Layout.FIRST_AUTO_GID), v.get(1).spans().get(0), "wrapped pieces of one match share a group id");
         assertTrue(v.get(2).spans().isEmpty());
         List<Layout.VLine> t = Layout.layout(d, c -> 8, 80, false, 0);
         assertEquals(1, t.size());

@@ -16,13 +16,17 @@ public final class Highlighter {
         try { return t.length() == 6 ? Integer.parseInt(t, 16) : def; } catch (NumberFormatException e) { return def; }
     }
 
-    public static void apply(Doc doc, List<Rule> rules) {
-        for (Rule r : rules) {
+    public static void apply(Doc doc, List<Rule> rules) { apply(doc, rules, true); }
+
+    /** tag = record the rule's list index in each span (for the tester legend); false for ad-hoc rules. */
+    public static void apply(Doc doc, List<Rule> rules, boolean tag) {
+        for (int ri = 0; ri < rules.size(); ri++) {
+            Rule r = rules.get(ri);
             if (!r.enabled() || r.regex() == null || r.regex().isEmpty()) continue;
             if (r.target() == Rule.Target.REQUEST && !doc.request) continue;
             if (r.target() == Rule.Target.RESPONSE && doc.request) continue;
             Pattern p;
-            try { p = Pattern.compile(r.regex(), Pattern.CASE_INSENSITIVE); } catch (PatternSyntaxException e) { continue; }
+            try { p = r.pattern(); } catch (PatternSyntaxException e) { continue; }
             int rgb = r.color() == null || r.color().isBlank() ? -1 : parseColor(r.color(), -1);
             for (Doc.Line l : doc.lines) {
                 int from = 0, to = l.text.length();
@@ -42,7 +46,7 @@ public final class Highlighter {
                 }
                 Matcher m = p.matcher(l.text).region(from, to);
                 while (m.find()) {
-                    if (m.end() > m.start()) l.spans.add(new Doc.Span(m.start(), m.end(), rgb, r.width()));
+                    if (m.end() > m.start()) l.spans.add(new Doc.Span(m.start(), m.end(), rgb, r.width(), tag ? ri : -1));
                 }
             }
         }
@@ -86,7 +90,7 @@ public final class Highlighter {
                         else break;
                     }
                     j = end;
-                    l.spans.add(new Doc.Span(i, j, -1, 0));
+                    l.spans.add(new Doc.Span(i, j, -1, 0, -1, SELECTION_GID));
                     any = true;
                     i = j;
                 } else i++;
@@ -94,6 +98,9 @@ public final class Highlighter {
         }
         return any;
     }
+
+    /** All pieces of one editor selection form a single shape. */
+    public static final int SELECTION_GID = 900_000;
 
     public static final char MASK_CHAR = '█';
 }

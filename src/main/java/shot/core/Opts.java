@@ -10,11 +10,15 @@ public final class Opts {
     public Settings.Theme theme;
     public boolean clipboard, save, obsidian, highlightSelection;
     public final List<String> notes = new ArrayList<>();
+    /** Per-capture overrides (manual highlights, header toggles, mask/pretty); null = none. */
+    public Overrides overrides;
+    /** Multi-row highlight style for this capture (null = profile). */
+    public Shapes.Style style;
 
     public static Opts from(Settings s) {
         Opts o = new Opts();
         o.mode = s.mode; o.format = s.format; o.theme = s.theme;
-        o.clipboard = s.clipboard; o.save = s.save; o.obsidian = s.saveToObsidian; o.highlightSelection = s.highlightSelection;
+        o.style = s.hlStyle; o.clipboard = s.clipboard; o.save = s.save; o.obsidian = s.saveToObsidian; o.highlightSelection = s.highlightSelection;
         return o;
     }
 }
