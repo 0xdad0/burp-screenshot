@@ -19,8 +19,10 @@ Burp: Extensions > Installed > Add > Java > select the jar.
 
 Right-click a Proxy history row (multi-select up to 25), a Repeater message or any message editor:
 
-- **Screenshot request/response**: dialog (profile, layout, format, theme, copy/save), then render.
-- **Screenshot (quick)**: no dialog, uses the active profile.
+- **Screenshot request/response**: dialog (profile, layout, format, theme, width, copy/save), then render.
+- **Screenshot request/response (quick, defaults)**: no dialog, uses the active profile (one click).
+- **Screenshot (quick width)**: submenu with the profile width and the profile's preset widths (setting "Quick widths"), one
+  click each, no dialog.
 - **Screenshot (edit highlights...)**: interactive window, see below.
 - **Copy as text**: Copy request, Copy response, or both, as Markdown (fenced `http` blocks) or raw. By default the text gets
   the same header removal, masking and JSON pretty-print as the image. Several rows are separated by `---`.
@@ -35,6 +37,8 @@ Per capture, nothing is saved unless you choose so.
 - Select text in the request or response and press **Highlight selection** (Ctrl+H). A multi-line selection is one shape.
 - Right-click a header line to remove or restore it for this capture only. Mask and JSON pretty-print can be toggled too.
 - **Also apply profile rules** off renders only your manual highlights.
+- **Image width** spinner (starts at the profile width; per pane in side by side) with the resulting total width shown, **Reset**
+  and **Save width in profile**.
 - Live preview of the real image; Undo/Redo and Remove for highlights.
 - **Save as rule...** turns a highlight into a profile rule.
 - Buttons: Save image, Copy image, Copy request/response/both as text.
@@ -45,7 +49,7 @@ A fixed bar manages profiles (select, New, Duplicate, Rename, Delete, Import, Ex
 preferences. Four sub-tabs:
 
 - **Output**: layout, format, theme, copy/save, folder, file name (`{date}` `{time}` `{host}` `{method}` `{path}`), image
-  options (width, font, wrapping, max body lines, JSON pretty-print and colors, title bars, status line), side-by-side
+  options (width, quick widths, font, wrapping, max body lines, JSON pretty-print and colors, title bars, status line), side-by-side
   options, text copy options.
 - **Header**: headers to remove, one per line (`Name`, `Sec-Fetch-*` wildcard or `re:<regex>`, `#` comment), plus an
   optional shared file `{"headers": ["Cookie", "Sec-Fetch-*"]}` applied in addition and re-read on every use.
@@ -54,6 +58,10 @@ preferences. Four sub-tabs:
   highlights (continuous rectangle, contour, one box per line) and masking regexes that replace secrets with a solid bar.
 - **Test Preview**: paste or load a sample request/response to see which headers are kept or removed, what gets
   highlighted per rule, and the rendered image, using the unsaved form values.
+
+Width: the profile width can be overridden per capture (dialog, quick-width menu, editor window; clamped to 200..6000 px).
+The side-by-side maximum-width fallback to stacked is checked on the resulting total width (2 x width + gap). "Quick widths"
+is a comma-separated list (default 600, 900, 1200, 1600); invalid entries are ignored.
 
 Binary bodies are shown as `[binary N bytes]`; gzip, deflate and Brotli bodies are decoded; bodies over 256 KiB are cut.
 

@@ -50,6 +50,7 @@ final class Menu implements ContextMenuItemsProvider {
             Settings s = ext.profiles().active();
             if (r.saveAsDefault()) {
                 Opts o = r.opts();
+                if (o.width != null) s.width = o.width;
                 s.mode = o.mode; s.format = o.format; s.theme = o.theme; s.clipboard = o.clipboard; s.save = o.save;
             }
             ext.persist(); // also stores the active profile choice
@@ -66,7 +67,21 @@ final class Menu implements ContextMenuItemsProvider {
             mi.addActionListener(a -> copyText(items, w));
             copy.add(mi);
         }
-        return List.of(dialog, quick, edit, copy);
+        JMenu quickWidth = new JMenu("Screenshot (quick width)"); // one click per preset width, no dialog
+        Settings qs = ext.settings();
+        JMenuItem profileWidth = new JMenuItem("Profile width (" + qs.width + " px)");
+        profileWidth.addActionListener(a -> run(items, ext.settings(), Opts.from(ext.settings()), fsel));
+        quickWidth.add(profileWidth);
+        for (int w : Settings.parseWidths(qs.quickWidths)) {
+            JMenuItem mi = new JMenuItem(w + " px");
+            mi.addActionListener(a -> {
+                Opts o = Opts.from(ext.settings());
+                o.width = w;
+                run(items, ext.settings(), o, fsel);
+            });
+            quickWidth.add(mi);
+        }
+        return List.of(dialog, quick, quickWidth, edit, copy);
     }
 
     /** Selection range plus literal per-line fallback rules (used only when exact mapping is impossible). */

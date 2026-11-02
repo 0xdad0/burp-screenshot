@@ -20,6 +20,10 @@ public final class Settings {
             "(?i)(?<=\"(?:password|secret|token)\"\\s{0,3}:\\s{0,3}\")[^\"]+");
 
     // image layout
+    public static final int MIN_WIDTH = 200, MAX_WIDTH = 6000;
+    public static final String DEFAULT_QUICK_WIDTHS = "600, 900, 1200, 1600";
+    /** Preset widths of the quick-width menu, comma-separated pixels (parsed leniently by parseWidths). */
+    public String quickWidths = DEFAULT_QUICK_WIDTHS;
     public int width = 900, fontSize = 13, padding = 14, maxBodyLines = 40, borderWidth = 2;
     public String fontFamily = "Consolas", borderColor = "#E02020";
     public boolean wrap = true, rounded = true;
@@ -49,6 +53,24 @@ public final class Settings {
     public TextCopy.Format textFormat = TextCopy.Format.MARKDOWN;
     public boolean textHeadings = false, textProcess = true, textTruncate = false;
 
+    /** Valid widths (integers within MIN..MAX, no duplicates, in order); invalid entries are ignored, empty falls back to the defaults. */
+    public static List<Integer> parseWidths(String text) {
+        List<Integer> out = new ArrayList<>();
+        for (String part : (text == null ? "" : text).split("[,;\\s]+")) {
+            try {
+                int w = Integer.parseInt(part.trim());
+                if (w >= MIN_WIDTH && w <= MAX_WIDTH && !out.contains(w)) out.add(w);
+            } catch (NumberFormatException ignored) { }
+        }
+        return out.isEmpty() && !DEFAULT_QUICK_WIDTHS.equals(text) ? parseWidths(DEFAULT_QUICK_WIDTHS) : out;
+    }
+
+    public static String normalizeWidths(String text) {
+        StringJoiner j = new StringJoiner(", ");
+        for (int w : parseWidths(text)) j.add(Integer.toString(w));
+        return j.toString();
+    }
+
     public static <E extends Enum<E>> E en(Class<E> c, Object v, E def) {
         try { return Enum.valueOf(c, String.valueOf(v)); } catch (Exception e) { return def; }
     }
@@ -57,7 +79,7 @@ public final class Settings {
 
     public Map<String, Object> toMap() {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("width", width); m.put("fontFamily", fontFamily); m.put("fontSize", fontSize); m.put("padding", padding);
+        m.put("quickWidths", normalizeWidths(quickWidths)); m.put("width", width); m.put("fontFamily", fontFamily); m.put("fontSize", fontSize); m.put("padding", padding);
         m.put("wrap", wrap); m.put("maxBodyLines", maxBodyLines); m.put("prettyJson", prettyJson); m.put("colorJson", colorJson);
         m.put("showLabels", showLabels); m.put("requestLabel", requestLabel); m.put("responseLabel", responseLabel); m.put("showStatus", showStatus);
         m.put("sideRatio", sideRatio); m.put("sideGap", sideGap); m.put("sideStretch", sideStretch); m.put("maxTotalWidth", maxTotalWidth);
@@ -83,7 +105,8 @@ public final class Settings {
     /** Reads known keys over the defaults; unknown keys (for example from older versions) are ignored and dropped on the next save. */
     public static Settings fromMap(Map<String, Object> m) {
         Settings s = new Settings();
-        s.width = Math.max(200, i(m, "width", s.width)); s.fontFamily = str(m, "fontFamily", s.fontFamily);
+        s.quickWidths = normalizeWidths(str(m, "quickWidths", s.quickWidths));
+        s.width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, i(m, "width", s.width))); s.fontFamily = str(m, "fontFamily", s.fontFamily);
         s.fontSize = Math.max(6, i(m, "fontSize", s.fontSize)); s.padding = Math.max(8, i(m, "padding", s.padding));
         s.wrap = b(m, "wrap", s.wrap); s.maxBodyLines = i(m, "maxBodyLines", s.maxBodyLines);
         s.prettyJson = b(m, "prettyJson", s.prettyJson); s.colorJson = b(m, "colorJson", s.colorJson);

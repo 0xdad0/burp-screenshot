@@ -47,6 +47,8 @@ final class EditorWindow extends JDialog {
     private int rgb = -1;
     private final JButton colorBtn = new JButton("Color: default");
     private final JSpinner widthSp;
+    private final JSpinner imgW; // image width per message for THIS capture
+    private final JLabel totalHint = new JLabel();
     private final DefaultListModel<Manual> listModel = new DefaultListModel<>();
     private final JList<Manual> list = new JList<>(listModel);
     private final JButton undoBtn = new JButton("Undo"), redoBtn = new JButton("Redo");
@@ -62,6 +64,7 @@ final class EditorWindow extends JDialog {
         this.pendingSel = sel;
         ov.wantMaps = true;
         widthSp = new JSpinner(new SpinnerNumberModel(s.borderWidth, 1, 20, 1));
+        imgW = new JSpinner(new SpinnerNumberModel(initial.width != null ? initial.width : s.width, Settings.MIN_WIDTH, Settings.MAX_WIDTH, 50));
         mode.setSelectedItem(initial.mode);
         styleBox.setSelectedItem(initial.style != null ? initial.style : s.hlStyle);
         maskCb.setSelected(s.maskEnabled);
@@ -95,6 +98,17 @@ final class EditorWindow extends JDialog {
         JButton resetHdr = new JButton("Reset header toggles");
         resetHdr.addActionListener(e -> { ov.resetHeaders(); refreshDocs(); });
         t1.add(resetHdr);
+        JButton wReset = new JButton("Reset"), wSave = new JButton("Save width in profile");
+        wReset.setToolTipText("Back to the profile width");
+        wReset.addActionListener(e -> imgW.setValue(s.width));
+        wSave.addActionListener(e -> {
+            s.width = (Integer) imgW.getValue();
+            persist.run();
+            setStatus("Width " + s.width + " px saved in profile " + profile + ".", false);
+        });
+        imgW.addChangeListener(e -> { updateHint(); scheduleImage(); });
+        JPanel t3 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
+        t3.add(new JLabel("Image width (px per message)")); t3.add(imgW); t3.add(totalHint); t3.add(wReset); t3.add(wSave);
         JButton color = colorBtn, defColor = new JButton("Default");
         color.addActionListener(e -> {
             Color c = JColorChooser.showDialog(this, "Highlight color", new Color(rgb >= 0 ? rgb : shot.core.Highlighter.parseColor(s.borderColor, 0xE02020)));
@@ -108,11 +122,12 @@ final class EditorWindow extends JDialog {
         JPanel t2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
         t2.add(new JLabel("New highlights:")); t2.add(color); t2.add(defColor); t2.add(new JLabel("Border")); t2.add(widthSp);
         t2.add(hl); t2.add(wordCb); t2.add(undoBtn); t2.add(redoBtn);
-        JPanel north = new JPanel(new BorderLayout());
-        north.add(t1, BorderLayout.NORTH);
-        north.add(t2, BorderLayout.SOUTH);
+        JPanel north = new JPanel(new GridLayout(3, 1));
+        north.add(t1);
+        north.add(t3);
+        north.add(t2);
         for (JCheckBox cb : new JCheckBox[]{rulesCb, maskCb, prettyCb}) cb.addActionListener(e -> optionsChanged());
-        mode.addActionListener(e -> { arrange(); scheduleImage(); });
+        mode.addActionListener(e -> { arrange(); updateHint(); scheduleImage(); });
         styleBox.addActionListener(e -> { paintHighlights(0); paintHighlights(1); scheduleImage(); });
         updateColorBtn();
 
@@ -191,10 +206,21 @@ final class EditorWindow extends JDialog {
         add(main, BorderLayout.CENTER);
         add(south, BorderLayout.SOUTH);
 
-        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(KeyEvent.VK_H, InputEvent.CTRL_DOWN_MASK), "hl");
-        getRootPane().getActionMap().put("hl", new AbstractAction() {
-            @Override public void actionPerformed(java.awt.event.ActionEvent e) { highlightSelection(activePane()); }
-        });
+        // JTextPane binds Ctrl+H to delete-previous-char (a no-op beep when read-only) in its own WHEN_FOCUSED map, which wins
+        // over a root pane WHEN_IN_FOCUSED_WINDOW binding, so the shortcut must be installed on the panes themselves.
+        KeyStroke ctrlH = KeyStroke.getKeyStroke(KeyEvent.VK_H, InputEvent.CTRL_DOWN_MASK);
+        AbstractAction ctrlHAction = new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) {
+                Object src = e.getSource();
+                highlightSelection(src == panes[0] ? 0 : src == panes[1] ? 1 : activePane());
+            }
+        };
+        for (JTextPane p : panes) {
+            p.getInputMap(JComponent.WHEN_FOCUSED).put(ctrlH, "hl");
+            p.getActionMap().put("hl", ctrlHAction);
+        }
+        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(ctrlH, "hl");
+        getRootPane().getActionMap().put("hl", ctrlHAction);
         debounce.setRepeats(false);
         arrange();
         refreshDocs();
@@ -279,6 +305,7 @@ final class EditorWindow extends JDialog {
         updating = false;
         paintHighlights(0);
         paintHighlights(1);
+        updateHint();
         undoBtn.setEnabled(mm.canUndo());
         redoBtn.setEnabled(mm.canRedo());
         if (!notes.isEmpty()) setStatus(String.join("; ", notes), true);
@@ -592,12 +619,20 @@ final class EditorWindow extends JDialog {
         ov.manual.clear();
         ov.manual.addAll(mm.list());
         o.overrides = ov;
+        o.width = (Integer) imgW.getValue();
         o.style = (Shapes.Style) styleBox.getSelectedItem();
         o.highlightSelection = false;
         return o;
     }
 
     private void scheduleImage() { debounce.restart(); }
+
+    /** Resulting total image width, including the side-by-side fallback to stacked. */
+    private void updateHint() {
+        int panes = (docs[0] != null ? 1 : 0) + (docs[1] != null ? 1 : 0);
+        Plan p = Plan.of(s, (Integer) imgW.getValue(), Math.max(1, panes), (Settings.Mode) mode.getSelectedItem());
+        totalHint.setText("= " + p.imageWidth() + " px image" + (p.fellBack() ? " (stacked: too wide for side by side)" : ""));
+    }
 
     private void renderImage() {
         try {

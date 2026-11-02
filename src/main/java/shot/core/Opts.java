@@ -14,6 +14,8 @@ public final class Opts {
     public Overrides overrides;
     /** Multi-row highlight style for this capture (null = profile). */
     public Shapes.Style style;
+    /** Image width per message for this capture (null = profile width); goes through the same renderer path. */
+    public Integer width;
 
     public static Opts from(Settings s) {
         Opts o = new Opts();

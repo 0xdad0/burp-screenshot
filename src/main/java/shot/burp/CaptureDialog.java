@@ -19,13 +19,14 @@ final class CaptureDialog {
         JComboBox<Settings.Mode> mode = new JComboBox<>(Settings.Mode.values());
         JComboBox<Settings.Format> fmt = new JComboBox<>(Settings.Format.values());
         JComboBox<Settings.Theme> theme = new JComboBox<>(Settings.Theme.values());
+        JSpinner wsp = new JSpinner(new SpinnerNumberModel(900, Settings.MIN_WIDTH, Settings.MAX_WIDTH, 50));
         JCheckBox clip = new JCheckBox("Copy image to clipboard"), save = new JCheckBox("Save to file"),
                 sel = new JCheckBox("Highlight the current editor selection", hasSelection), def = new JCheckBox("Remember these choices in the profile");
         sel.setEnabled(hasSelection);
         Runnable fill = () -> { // pre-fill everything from the chosen profile
             Settings s = profiles.get((String) prof.getSelectedItem());
             mode.setSelectedItem(s.mode); fmt.setSelectedItem(s.format); theme.setSelectedItem(s.theme);
-            clip.setSelected(s.clipboard); save.setSelected(s.save);
+            clip.setSelected(s.clipboard); save.setSelected(s.save); wsp.setValue(s.width);
             save.setText("Save to file (" + s.outputDir + ")");
         };
         prof.addActionListener(a -> fill.run());
@@ -36,8 +37,8 @@ final class CaptureDialog {
         p.setBorder(BorderFactory.createEmptyBorder(12, 12, 8, 12));
         GridBagConstraints c = new GridBagConstraints();
         c.insets = new Insets(3, 3, 3, 3); c.anchor = GridBagConstraints.WEST; c.fill = GridBagConstraints.HORIZONTAL;
-        String[] labels = {"Profile", "Layout", "Image format", "Theme"};
-        JComponent[] comps = {prof, mode, fmt, theme};
+        String[] labels = {"Profile", "Layout", "Image format", "Theme", "Width (px per message)"};
+        JComponent[] comps = {prof, mode, fmt, theme, wsp};
         for (int i = 0; i < labels.length; i++) {
             c.gridy = i; c.gridx = 0; c.weightx = 0; p.add(new JLabel(labels[i]), c);
             c.gridx = 1; c.weightx = 1; p.add(comps[i], c);
@@ -56,6 +57,7 @@ final class CaptureDialog {
             o.format = (Settings.Format) fmt.getSelectedItem();
             o.theme = (Settings.Theme) theme.getSelectedItem();
             o.style = profiles.get((String) prof.getSelectedItem()).hlStyle;
+            o.width = (Integer) wsp.getValue();
             o.clipboard = clip.isSelected(); o.save = save.isSelected();
             o.highlightSelection = sel.isSelected();
             out[0] = new Result((String) prof.getSelectedItem(), o, def.isSelected(), editMode);

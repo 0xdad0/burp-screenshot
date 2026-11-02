@@ -46,8 +46,9 @@ public final class ShotRenderer {
             docs.add(d);
         }
         if (docs.isEmpty()) throw new IllegalArgumentException("Nothing to render for mode " + o.mode + " (message missing)");
-        Plan plan = Plan.of(s, docs.size(), o.mode);
-        if (plan.fellBack()) o.notes.add("side by side would be " + (2 * s.width + Math.max(0, s.sideGap)) + " px wide (max " + s.maxTotalWidth + "); using stacked");
+        int width = o.width != null ? Math.min(Settings.MAX_WIDTH, Math.max(Settings.MIN_WIDTH, o.width)) : s.width;
+        Plan plan = Plan.of(s, width, docs.size(), o.mode);
+        if (plan.fellBack()) o.notes.add("side by side would be " + (2 * width + Math.max(0, s.sideGap)) + " px wide (max " + s.maxTotalWidth + "); using stacked");
         boolean side = plan.side();
 
         Palette pal = o.theme == Settings.Theme.DARK ? DARK : LIGHT;
