@@ -1,0 +1,121 @@
+package shot.burp;
+
+import burp.api.montoya.http.message.HttpRequestResponse;
+import burp.api.montoya.ui.contextmenu.ContextMenuEvent;
+import burp.api.montoya.ui.contextmenu.ContextMenuItemsProvider;
+import burp.api.montoya.ui.contextmenu.MessageEditorHttpRequestResponse;
+import shot.core.*;
+
+import javax.swing.*;
+import java.awt.Component;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/** Context menu: "Screenshot request/response" (dialog) and a quick variant using the active profile. */
+final class Menu implements ContextMenuItemsProvider {
+    private static final int MAX_ROWS = 25;
+    private final ScreenshotExtension ext;
+
+    Menu(ScreenshotExtension ext) { this.ext = ext; }
+
+    @Override
+    public List<Component> provideMenuItems(ContextMenuEvent e) {
+        List<HttpRequestResponse> items = new ArrayList<>();
+        Sel sel = null;
+        var editor = e.messageEditorRequestResponse();
+        if (editor.isPresent()) {
+            items.add(editor.get().requestResponse());
+            sel = selection(editor.get());
+        } else {
+            for (HttpRequestResponse rr : e.selectedRequestResponses()) {
+                if (rr != null && rr.request() != null && items.size() < MAX_ROWS) items.add(rr);
+            }
+        }
+        if (items.isEmpty()) return List.of();
+        Sel fsel = sel;
+        JMenuItem dialog = new JMenuItem("Screenshot request/response");
+        dialog.addActionListener(a -> {
+            CaptureDialog.Result r = CaptureDialog.show(ext.api().userInterface().swingUtils().suiteFrame(), ext.profiles(), fsel != null);
+            if (r == null) return;
+            ext.profiles().setActive(r.profile());
+            Settings s = ext.profiles().active();
+            if (r.saveAsDefault()) {
+                Opts o = r.opts();
+                s.mode = o.mode; s.format = o.format; s.theme = o.theme; s.clipboard = o.clipboard; s.save = o.save;
+                s.saveToObsidian = o.obsidian; s.highlightSelection = o.highlightSelection;
+            }
+            ext.persist(); // also stores the active profile choice
+            run(items, s, r.opts(), fsel);
+        });
+        JMenuItem quick = new JMenuItem("Screenshot request/response (quick, defaults)");
+        quick.addActionListener(a -> run(items, ext.settings(), Opts.from(ext.settings()), fsel));
+        return List.of(dialog, quick);
+    }
+
+    /** Selection range plus literal per-line fallback rules (used only when exact mapping is impossible). */
+    private Sel selection(MessageEditorHttpRequestResponse me) {
+        try {
+            var range = me.selectionOffsets();
+            if (range.isEmpty()) return null;
+            boolean req = me.selectionContext() == MessageEditorHttpRequestResponse.SelectionContext.REQUEST;
+            HttpRequestResponse rr = me.requestResponse();
+            byte[] msg = req ? rr.request().toByteArray().getBytes() : rr.response().toByteArray().getBytes();
+            int a = Math.max(0, range.get().startIndexInclusive()), b = Math.min(msg.length, range.get().endIndexExclusive());
+            if (b <= a) return null;
+            List<Rule> fb = new ArrayList<>();
+            if (b - a <= 2000) {
+                for (String line : new String(msg, a, b - a, StandardCharsets.UTF_8).split("\r?\n")) {
+                    if (!line.isBlank() && fb.size() < 10) {
+                        fb.add(new Rule(true, req ? Rule.Target.REQUEST : Rule.Target.RESPONSE, Rule.Scope.ANY, Pattern.quote(line.strip()), "", 0));
+                    }
+                }
+            }
+            return new Sel(req, a, b, fb);
+        } catch (RuntimeException ex) {
+            ext.api().logging().logToError("Selection ignored: " + ex);
+            return null;
+        }
+    }
+
+    private void run(List<HttpRequestResponse> items, Settings s, Opts o, Sel sel) {
+        Sel use = o.highlightSelection ? sel : null;
+        // snapshot bytes on the calling thread, render off the EDT
+        record Job(byte[] req, byte[] res, Map<String, String> ctx) {}
+        List<Job> jobs = new ArrayList<>();
+        for (HttpRequestResponse rr : items) {
+            byte[] req = rr.request().toByteArray().getBytes();
+            byte[] res = rr.hasResponse() && rr.response() != null ? rr.response().toByteArray().getBytes() : null;
+            String host = rr.httpService() != null ? rr.httpService().host() : rr.request().httpService().host();
+            Map<String, String> ctx = Names.ctx(LocalDateTime.now(), host, rr.request().method(), rr.request().path());
+            String elapsed = "";
+            try {
+                var t = rr.timingData();
+                if (t.isPresent() && t.get().timeBetweenRequestSentAndEndOfResponse() != null)
+                    elapsed = t.get().timeBetweenRequestSentAndEndOfResponse().toMillis() + " ms";
+            } catch (RuntimeException ignored) { }
+            ctx.put("elapsed", elapsed);
+            jobs.add(new Job(req, res, ctx));
+        }
+        Thread t = new Thread(() -> {
+            for (Job j : jobs) {
+                try {
+                    o.notes.clear();
+                    var img = ShotRenderer.render(j.req(), j.res(), s, o, null, use, j.ctx());
+                    String status = Output.deliver(img, s, o, j.ctx());
+                    for (String n : o.notes) ext.api().logging().logToOutput("Burp Screenshot: " + n);
+                    ext.persist(); // figure counter may have changed
+                    ext.api().logging().raiseInfoEvent("Burp Screenshot: " + status);
+                } catch (Exception ex) {
+                    ext.api().logging().raiseErrorEvent("Burp Screenshot failed: " + ex);
+                    ext.api().logging().logToError("Burp Screenshot failed", ex);
+                }
+            }
+        }, "burp-screenshot");
+        t.setDaemon(true);
+        t.start();
+    }
+}

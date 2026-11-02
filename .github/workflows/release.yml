@@ -1,0 +1,30 @@
+name: release
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.7.1
+      - run: gradle clean build --no-daemon
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "burp-screenshot-v${{ github.run_number }}" build/libs/*.jar \
+            --title "burp-screenshot v${{ github.run_number }} (${GITHUB_SHA::7})" \
+            --target "$GITHUB_SHA" \
+            --generate-notes

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="shot.FeaturesTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-10-30T16:43:28.740Z" hostname="HCON-PC136" time="0.143">
+  <properties/>
+  <testcase name="obsidianEmbedAndCaption(Path)" classname="shot.FeaturesTest" time="0.05"/>
+  <testcase name="profilesMigrationAndOps()" classname="shot.FeaturesTest" time="0.009"/>
+  <testcase name="jsonPrettyAndSpans()" classname="shot.FeaturesTest" time="0.007"/>
+  <testcase name="statusLabelsAndSamples()" classname="shot.FeaturesTest" time="0.012"/>
+  <testcase name="exactSelectionMapping()" classname="shot.FeaturesTest" time="0.006"/>
+  <testcase name="sharedHeadersFile(Path)" classname="shot.FeaturesTest" time="0.015"/>
+  <testcase name="brotliBody()" classname="shot.FeaturesTest" time="0.035"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

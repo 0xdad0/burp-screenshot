@@ -1,0 +1,110 @@
+# Burp Screenshot
+
+Burp Suite extension (Montoya API) that renders an HTTP request and/or response into a PNG or JPG for pentest reports.
+Selected headers are removed automatically, chosen fields get a red (configurable) border, and everything is configurable
+from the "Burp Screenshot" tab. The image is drawn with Java2D into a `BufferedImage`; no screen capture is involved.
+
+## Build
+
+Requires JDK 21 and Gradle (tested with 9.x). The Montoya API is `compileOnly`; the only bundled library is the Brotli
+decoder `org.brotli:dec` (MIT licensed upstream), copied into the single output jar by the `jar` task (no shadow plugin).
+
+```bash
+JAVA_HOME="C:\Program Files\Eclipse Adoptium\jdk-21.0.6.7-hotspot" gradle build
+# jar: build/libs/burp-screenshot-1.1.0.jar  (drop-in, self-contained)
+```
+
+`gradle test` runs headless self-checks of the Burp-free core (filtering, rule spans, wrapping, file names, JSON round
+trips, profiles migration, JSON pretty-print and span mapping, exact selection mapping, brotli, shared headers file,
+Obsidian embed, rendering). To also dump sample images: `gradle test -Dshot.sample.out=/some/folder`.
+
+## Load in Burp
+
+Extensions > Installed > Add > Extension type Java > select `build/libs/burp-screenshot-1.1.0.jar`.
+
+## Use
+
+Right-click a Proxy HTTP history row (multi-select works, max 25), a Repeater request/response, or any message
+editor/viewer and choose:
+
+- **Screenshot request/response**: dialog with profile selector, output mode, PNG/JPG, light/dark theme, clipboard,
+  save to file, save to Obsidian, highlight current editor selection, "remember these choices in the profile". The chosen
+  profile becomes the active one.
+- **Screenshot request/response (quick, defaults)**: no dialog; uses the active profile's defaults.
+
+The result of each capture is reported in the Burp event log; warnings (unreadable shared headers file, selection that
+could not be mapped) go to the extension output; failures also to the error output.
+
+Modes: request only, response only, side by side, stacked. If the response is missing (for example an unsent Repeater tab)
+the request is rendered alone in the two-pane modes; "response only" then fails with an error event.
+
+### Exact selection highlight
+
+With text selected in a message editor and "highlight the current editor selection" on, exactly the selected characters
+are boxed (not every occurrence). The selection byte range is mapped to the displayed text, accounting for removed
+headers, tab expansion, multibyte characters and JSON pretty-printing; wrapping is handled by the per-row boxes. If the
+range cannot be mapped (selection inside a removed header, a decoded gzip/deflate/br body, out of range), the extension
+logs "editor selection could not be mapped ..." and falls back to a literal case-insensitive highlight of each selected
+line (every occurrence in that message).
+
+## Profiles
+
+The settings tab starts with a profile bar: select, New, Duplicate, Rename, Delete. "Save settings" writes the form into
+the selected profile; selecting a profile makes it active (the quick action and the dialog default use it); switching
+profiles discards unsaved form edits. "Export this profile..." writes its JSON; "Import as new profile..." adds a profile
+named after the file. Profiles are stored in Burp preferences under `profiles.json`. An existing single-profile install
+(`settings.json`, versions 1.0.x) is migrated into a profile called "Default" on first start; the old key is left untouched.
+
+## Configuration reference (per profile)
+
+"Preview" renders a built-in sample message with the unsaved form values.
+
+| Setting | Meaning |
+|---|---|
+| Image width | Pixel width of one message panel. Side by side doubles it (plus a 1 px divider). |
+| Font family / size | Falls back to `Monospaced` if the family is not installed. Default Consolas 13. |
+| Padding | Inner margin in px (minimum 8 so borders are never clipped). |
+| Wrap / truncate | Wrap breaks after a space when possible, else at the character that overflows. Truncate cuts each logical line and appends `...`. |
+| Max body lines | Visual body lines kept (0 = unlimited). The rest is replaced by `[... truncated ...]`. Bodies above 256 KiB are cut before decoding. |
+| Default highlight color / border width | Used when a rule has no color/width (default `#E02020`, 2 px). |
+| Rounded borders | Rounded or square highlight rectangles. |
+| Caption / watermark | Small grey text at the bottom right; supports the file name placeholders. |
+| Pretty-print JSON | Bodies starting with `{` or `[` that parse as valid JSON are re-indented (2 spaces); invalid JSON stays raw. Highlight rules, masking and selection mapping operate on the displayed text. |
+| Color JSON tokens | Keys, strings, numbers and `true/false/null` get distinct colors (valid JSON bodies only; works with or without pretty-print). |
+| Pane title bars | Optional "Request" / "Response" bars above each pane; labels are configurable. |
+| Status line | Shown right-aligned on the response bar. Template placeholders: `{status}` (for example `HTTP 200 OK`), `{size}` (response body bytes as received, for example `1.2 KB`), `{elapsed}` (for example `85 ms`, only when Burp has timing data; empty parts and their commas vanish). Default `{status}, {size}, {elapsed}`. |
+| Output defaults | Mode, format, theme, clipboard, save, save to Obsidian, selection highlight. These pre-fill the dialog and drive the quick action. |
+| Output folder | Created if missing. Default `~/burp-screenshots`. Existing files are never overwritten (`-1`, `-2` suffix). |
+| File name template | Placeholders `{date}` (yyyy-MM-dd), `{time}` (HHmmss), `{host}`, `{method}`, `{path}` (without query). Values are sanitised to `[A-Za-z0-9._-]`. Extension is added from the format. |
+| Headers to remove | One entry per line, case-insensitive, whole header name. Plain names support `*` (`Sec-Fetch-*`); prefix `re:` for a regex (`re:^X-(Forwarded\|Real)-.*$`); `#` starts a comment. Defaults: Cookie, Authorization, User-Agent, Accept, Accept-Encoding, Accept-Language, Connection, Upgrade-Insecure-Requests, Sec-Fetch-*, Sec-Ch-Ua*. The start line is never removed. |
+| Shared headers file | Optional path to `{"headers": ["Cookie", "Authorization", "Sec-Fetch-*"]}` (same contract as burp2obsidian). Names are case-insensitive with `*` wildcard. Read again for every screenshot (no caching); a missing or invalid file is logged as a warning and ignored. Removed in addition to the profile's own list. The tab has a button that creates a sample file at the chosen path if it does not exist. |
+| Highlight rules | Columns: enabled, target (REQUEST / RESPONSE / BOTH), scope, regex, optional color `#RRGGBB`, optional width. Scopes: `LINE` (start line and header lines), `NAME` (header name), `VALUE` (header value), `BODY`, `ANY` (everything). Regexes are case-insensitive and matched per logical line. A match that wraps gets one box per visual row. |
+| Masking | Off by default. Regex matches in the whole message are replaced by a solid bar of the same length before drawing, so the secret is not present in the image. Highlight rules are evaluated on the unmasked text. |
+
+Body handling: binary bodies (NUL or many control bytes) become `[binary N bytes]`. `Content-Encoding` values `gzip`,
+`deflate` and `br` (Brotli) are decoded first, comma-separated chains right to left; if decoding fails the body is shown
+as binary. Tabs become four spaces; other control characters are shown as `.`.
+
+## Obsidian embed
+
+Per profile: "Save to Obsidian" (also a checkbox in the dialog), attachments folder (absolute, for example
+`<vault>/attachments`), optional note (absolute path of a `.md` file), caption template and the next figure number.
+
+When on, the image is written into the attachments folder (same file name template, collision-safe `-1`, `-2` suffix).
+If a note is set, this block is appended to it (the note and its folders are created if absent; a blank line separates
+it from existing content):
+
+```
+![[2026-10-30_140509_shop.example.com_POST_api_login.png]]
+*Figure 7 – POST /api/login*
+```
+
+The caption comes from the template (default `*Figure {fig} – {method} {path}*`; placeholders `{fig}`, `{date}`,
+`{time}`, `{host}`, `{method}`, `{path}`; empty template = no caption line). `{fig}` is a counter stored in the profile
+and incremented after every embed that was appended to a note; edit "Next figure number" to reset it. With no note set,
+only the image is saved and the counter is untouched. This is independent of "Save to file".
+
+## Layout of the code
+
+- `shot.core`: Burp-free logic (`Profiles`, `Settings`, `HeaderFilter`, `Highlighter`, `Prep`, `JsonFmt`, `Layout`, `Names`, `Obsidian`, `Json`, `ShotRenderer`, `Output`).
+- `shot.burp`: Montoya glue (`ScreenshotExtension`, `Menu`, `CaptureDialog`, `SettingsPanel`).

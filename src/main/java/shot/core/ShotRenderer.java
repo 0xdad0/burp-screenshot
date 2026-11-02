@@ -1,0 +1,247 @@
+package shot.core;
+
+import javax.imageio.IIOImage;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
+import java.awt.*;
+import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/** Java2D rendering (headless safe: draws into a BufferedImage only). */
+public final class ShotRenderer {
+    private ShotRenderer() {}
+
+    private record Palette(int bg, int fg, int method, int url, int name, int value, int muted, int sep, int mask, int bar,
+                           int jKey, int jStr, int jNum, int jLit) {}
+
+    private static final Palette LIGHT = new Palette(0xFFFFFF, 0x24292F, 0x8250DF, 0x0550AE, 0x116329, 0x24292F, 0x6E7781, 0xD0D7DE,
+            0x24292F, 0xEEF1F5, 0x953800, 0x0A3069, 0x0550AE, 0x8250DF);
+    private static final Palette DARK = new Palette(0x1E1E1E, 0xD4D4D4, 0xC586C0, 0x569CD6, 0x4EC9B0, 0xCE9178, 0x808080, 0x3C3C3C,
+            0x9E9E9E, 0x2B2B2B, 0x9CDCFE, 0xCE9178, 0xB5CEA8, 0x569CD6);
+
+    /**
+     * @param req raw request (may be null), res raw response (may be null)
+     * @param extra additional highlight rules; the rule target decides the side
+     * @param sel editor selection to highlight exactly (nullable)
+     * @param ctx placeholders: date, time, host, method, path and optionally elapsed (e.g. "85 ms"); warnings go to o.notes
+     */
+    public static BufferedImage render(byte[] req, byte[] res, Settings s, Opts o, List<Rule> extra, Sel sel, Map<String, String> ctx) {
+        boolean wantReq = o.mode != Settings.Mode.RESPONSE, wantRes = o.mode != Settings.Mode.REQUEST;
+        List<String> shared = HeaderFilter.readShared(s.sharedHeadersFile, o.notes); // re-read on every screenshot
+        List<Doc> docs = new ArrayList<>();
+        for (int side = 0; side < 2; side++) {
+            boolean isReq = side == 0;
+            byte[] raw = isReq ? req : res;
+            if (!(isReq ? wantReq : wantRes) || raw == null || raw.length == 0) continue;
+            Doc d = Prep.prepare(raw, isReq, s, new Prep.Ctx(shared, extra, sel != null && sel.request() == isReq ? sel : null));
+            if (d.selectionNote != null) o.notes.add(d.selectionNote);
+            docs.add(d);
+        }
+        if (docs.isEmpty()) throw new IllegalArgumentException("Nothing to render for mode " + o.mode + " (message missing)");
+        boolean side = o.mode == Settings.Mode.SIDE && docs.size() == 2;
+
+        Palette pal = o.theme == Settings.Theme.DARK ? DARK : LIGHT;
+        Font font = font(s.fontFamily, s.fontSize);
+        BufferedImage scratch = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g0 = scratch.createGraphics();
+        hints(g0);
+        FontMetrics fm = g0.getFontMetrics(font);
+        g0.dispose();
+
+        int pad = s.padding, textW = s.width - 2 * pad, lineH = fm.getHeight() + 6, barH = lineH + 4;
+        int n = docs.size();
+        List<List<Layout.VLine>> panels = new ArrayList<>();
+        int[] bar = new int[n], ph = new int[n];
+        String[] label = new String[n], status = new String[n];
+        for (int i = 0; i < n; i++) {
+            Doc d = docs.get(i);
+            panels.add(Layout.layout(d, fm::charWidth, textW, s.wrap, s.maxBodyLines));
+            label[i] = s.showLabels ? (d.request ? s.requestLabel : s.responseLabel) : "";
+            status[i] = !d.request && s.showStatus ? status(res, s.statusTemplate, ctx) : "";
+            bar[i] = label[i].isEmpty() && status[i].isEmpty() ? 0 : barH;
+            ph[i] = bar[i] + 2 * pad + Math.max(1, panels.get(i).size()) * lineH;
+        }
+        int w, h;
+        if (side) { w = 2 * s.width + 1; h = Math.max(ph[0], ph[1]); }
+        else if (n == 2) { w = s.width; h = ph[0] + ph[1] + 1; }
+        else { w = s.width; h = ph[0]; }
+
+        String caption = s.watermark == null ? "" : Names.fill(s.watermark, ctx).trim();
+        Font small = font.deriveFont(Math.max(8f, s.fontSize - 2f));
+        int capH = caption.isEmpty() ? 0 : fontHeight(small) + pad / 2 + 2;
+
+        BufferedImage img = new BufferedImage(w, h + capH, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        hints(g);
+        g.setColor(new Color(pal.bg));
+        g.fillRect(0, 0, w, h + capH);
+        for (int i = 0; i < n; i++) {
+            int ox = side ? i * (s.width + 1) : 0, oy = side || i == 0 ? 0 : ph[0] + 1;
+            if (bar[i] > 0) drawBar(g, font, fm, pal, ox, oy, s.width, bar[i], pad, label[i], status[i]);
+            drawPanel(g, font, fm, panels.get(i), ox, oy + bar[i], s, pal, lineH);
+        }
+        g.setColor(new Color(pal.sep));
+        if (side) g.fillRect(s.width, 0, 1, h);
+        if (n == 2 && !side) g.fillRect(0, ph[0], w, 1);
+        if (capH > 0) {
+            g.setFont(small);
+            g.setColor(new Color(pal.muted));
+            FontMetrics sf = g.getFontMetrics();
+            g.drawString(caption, Math.max(pad, w - pad - sf.stringWidth(caption)), h + sf.getAscent() + 1);
+        }
+        g.dispose();
+        return img;
+    }
+
+    /** "HTTP 200 OK, 1.2 KB, 85 ms" from the template placeholders {status} {size} {elapsed}; empty parts vanish. */
+    public static String status(byte[] res, String tpl, Map<String, String> ctx) {
+        if (res == null || res.length == 0) return "";
+        int e = 0;
+        while (e < res.length && res[e] != '\r' && res[e] != '\n') e++;
+        String start = new String(res, 0, e, java.nio.charset.StandardCharsets.UTF_8).replaceFirst("^HTTP/[\\d.]+", "HTTP");
+        int[] sp = Prep.split(res);
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("status", start);
+        m.put("size", size(res.length - Math.min(sp[1], res.length)));
+        m.put("elapsed", ctx.getOrDefault("elapsed", ""));
+        return Names.fill(tpl, m).replaceAll("\\s*,\\s*(?=,|$)", "").replaceAll("^\\s*,\\s*", "").trim();
+    }
+
+    static String size(long b) {
+        if (b < 1024) return b + " B";
+        if (b < 1024 * 1024) return String.format(Locale.ROOT, "%.1f KB", b / 1024.0);
+        return String.format(Locale.ROOT, "%.1f MB", b / 1048576.0);
+    }
+
+    private static void drawBar(Graphics2D g, Font font, FontMetrics fm, Palette pal, int ox, int oy, int w, int bh, int pad,
+                                String label, String status) {
+        g.setColor(new Color(pal.bar));
+        g.fillRect(ox, oy, w, bh);
+        int base = oy + (bh - fm.getHeight()) / 2 + fm.getAscent();
+        if (!label.isEmpty()) {
+            g.setFont(font.deriveFont(Font.BOLD));
+            g.setColor(new Color(pal.fg));
+            g.drawString(label, ox + pad, base);
+        }
+        if (!status.isEmpty()) {
+            g.setFont(font);
+            g.setColor(new Color(pal.muted));
+            g.drawString(status, Math.max(ox + pad, ox + w - pad - fm.stringWidth(status)), base);
+        }
+    }
+
+    /** Requested family, or Monospaced when it is not installed (Java silently substitutes Dialog otherwise). */
+    static Font font(String family, int size) {
+        Font f = new Font(family, Font.PLAIN, size);
+        return f.getFamily().equalsIgnoreCase(family.trim()) ? f : new Font(Font.MONOSPACED, Font.PLAIN, size);
+    }
+
+    private static int fontHeight(Font f) {
+        Graphics2D g = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB).createGraphics();
+        hints(g);
+        int h = g.getFontMetrics(f).getHeight();
+        g.dispose();
+        return h;
+    }
+
+    private static void hints(Graphics2D g) {
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_OFF);
+        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+    }
+
+    private static void drawPanel(Graphics2D g, Font font, FontMetrics fm, List<Layout.VLine> lines, int ox, int oy,
+                                  Settings s, Palette pal, int lineH) {
+        g.setFont(font);
+        int asc = fm.getAscent(), fh = fm.getHeight();
+        int defRgb = Highlighter.parseColor(s.borderColor, 0xE02020);
+        for (int i = 0; i < lines.size(); i++) {
+            Layout.VLine v = lines.get(i);
+            int top = oy + s.padding + i * lineH, base = top + 3 + asc;
+            // text, grouped in runs of equal colour (mask chars become filled bars)
+            String t = v.text();
+            int len = t.length();
+            int[] xs = new int[len + 1], cs = new int[len];
+            xs[0] = ox + s.padding;
+            for (int k = 0; k < len; k++) {
+                xs[k + 1] = xs[k] + fm.charWidth(t.charAt(k));
+                cs[k] = t.charAt(k) == Highlighter.MASK_CHAR ? -1 : color(pal, v, k);
+            }
+            for (int k = 0, e; k < len; k = e) {
+                for (e = k; e < len && cs[e] == cs[k]; e++) { }
+                if (cs[k] == -1) {
+                    g.setColor(new Color(pal.mask));
+                    g.fillRect(xs[k], top + 3, xs[e] - xs[k], fh);
+                } else {
+                    g.setColor(new Color(cs[k]));
+                    g.drawString(t.substring(k, e), xs[k], base);
+                }
+            }
+            // highlight borders (per visual line, so wrapped matches get one box per row)
+            for (Doc.Span sp : v.spans()) {
+                int bw = sp.width() > 0 ? sp.width() : s.borderWidth;
+                int rgb = sp.rgb() >= 0 ? sp.rgb() : defRgb;
+                int a = xs[Math.min(sp.start(), len)], b = xs[Math.min(sp.end(), len)];
+                g.setColor(new Color(rgb));
+                g.setStroke(new BasicStroke(bw, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                double arc = s.rounded ? 8 : 0;
+                g.draw(new RoundRectangle2D.Double(a - 3, top + 1, b - a + 6, fh + 4, arc, arc));
+            }
+        }
+    }
+
+    /** Colour for character col of a visual line, following basic HTTP and JSON syntax. */
+    private static int color(Palette p, Layout.VLine v, int col) {
+        Doc.Line l = v.src();
+        int c = Math.min(v.srcStart() + col, Math.max(0, l.text.length() - 1));
+        return switch (l.kind) {
+            case START -> {
+                int s1 = l.text.indexOf(' ');
+                int s2 = !l.text.startsWith("HTTP/") ? l.text.lastIndexOf(' ') : l.text.indexOf(' ', s1 + 1);
+                if (s1 < 0 || c < s1) yield p.method;
+                if (s2 <= s1 || c < s2) yield p.url;
+                yield p.muted;
+            }
+            case HEADER -> l.nameEnd < 0 ? p.fg : c < l.nameEnd ? p.name : c == l.nameEnd ? p.fg : p.value;
+            case BODY -> {
+                byte st = l.styles != null && c < l.styles.length ? l.styles[c] : JsonFmt.PLAIN;
+                yield switch (st) {
+                    case JsonFmt.KEY -> p.jKey;
+                    case JsonFmt.STR -> p.jStr;
+                    case JsonFmt.NUM -> p.jNum;
+                    case JsonFmt.LIT -> p.jLit;
+                    default -> p.fg;
+                };
+            }
+            case NOTE -> p.muted;
+        };
+    }
+
+    public static byte[] encode(BufferedImage img, Settings.Format f, float quality) throws java.io.IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        if (f == Settings.Format.PNG) {
+            ImageIO.write(img, "png", bos);
+        } else {
+            ImageWriter w = ImageIO.getImageWritersByFormatName("jpg").next();
+            ImageWriteParam prm = w.getDefaultWriteParam();
+            prm.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+            prm.setCompressionQuality(quality);
+            try (MemoryCacheImageOutputStream out = new MemoryCacheImageOutputStream(bos)) {
+                w.setOutput(out);
+                w.write(null, new IIOImage(img, null, null), prm);
+            } finally {
+                w.dispose();
+            }
+        }
+        return bos.toByteArray();
+    }
+}
