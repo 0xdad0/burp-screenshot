@@ -15,7 +15,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Collapsible regex tester: editable sample request/response, a diff-style view (kept / removed headers with the removing
+ * Regex tester and live preview (the "Test Preview" tab): editable sample request/response, a diff-style view (kept / removed headers with the removing
  * entry, highlight spans in rule colours, masked spans), a legend with match counts, and the real rendered image.
  * Uses the unsaved form values and refreshes with a debounce.
  */
@@ -42,17 +42,6 @@ final class TesterPanel extends JPanel {
         this.countsOut = countsOut;
         this.last = last;
         debounce.setRepeats(false);
-
-        JToggleButton head = new JToggleButton("▸  Regex tester and live preview (uses the unsaved form values)");
-        head.setHorizontalAlignment(SwingConstants.LEFT);
-        head.setFocusPainted(false);
-        head.addActionListener(e -> {
-            body.setVisible(head.isSelected());
-            head.setText((head.isSelected() ? "▾" : "▸") + "  Regex tester and live preview (uses the unsaved form values)");
-            if (head.isSelected()) refresh();
-            revalidate();
-        });
-        add(head, BorderLayout.NORTH);
 
         resetSample();
         for (JTextArea a : new JTextArea[]{reqArea, resArea}) {
@@ -106,7 +95,6 @@ final class TesterPanel extends JPanel {
         body.add(top, BorderLayout.NORTH);
         body.add(tabs, BorderLayout.CENTER);
         body.setBorder(BorderFactory.createEmptyBorder(6, 2, 2, 2));
-        body.setVisible(false);
         add(body, BorderLayout.CENTER);
         updateLastState();
     }
@@ -118,7 +106,7 @@ final class TesterPanel extends JPanel {
         return sp;
     }
 
-    void schedule() { if (body.isVisible()) debounce.restart(); }
+    void schedule() { if (isShowing()) debounce.restart(); }
 
     void updateLastState() {
         byte[][] l = last.get();
@@ -161,7 +149,6 @@ final class TesterPanel extends JPanel {
     }
 
     void refresh() {
-        if (!body.isVisible()) return;
         updateLastState();
         Settings s = settings.get();
         byte[] req = bytes(reqArea), res = bytes(resArea);

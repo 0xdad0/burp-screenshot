@@ -19,7 +19,7 @@ import java.util.zip.GZIPOutputStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Self-checks for profiles, JSON, exact selection mapping, labels/status, brotli, shared headers and Obsidian embed. */
+/** Self-checks for profiles, JSON, exact selection mapping, labels/status, brotli and shared headers. */
 class FeaturesTest {
     private static final String JSON_BODY = "{\"n\":\"été\",\"user\":\"alice\",\"other\":\"alice\",\"list\":[1,2.5,true,null]}";
 
@@ -146,44 +146,6 @@ class FeaturesTest {
         o.mode = Settings.Mode.REQUEST;
         ShotRenderer.render(raw, null, s, o, null, null, Names.ctx(LocalDateTime.now(), "h", "GET", "/"));
         assertEquals(1, o.notes.size());
-    }
-
-    @Test
-    void obsidianEmbedAndCaption(@TempDir Path tmp) throws Exception {
-        assertEquals("![[a.png]]\n*Figure 3 – x*\n", Obsidian.embed("a.png", "*Figure 3 – x*"));
-        assertEquals("![[a.png]]\n", Obsidian.embed("a.png", ""));
-        Settings s = new Settings();
-        var ctx = Names.ctx(LocalDateTime.of(2026, 1, 2, 3, 4, 5), "h.example", "GET", "/api/v1/login?x=1");
-        assertEquals("*Figure 4 – GET /api/v1/login*", Obsidian.caption(s.captionTemplate, ctx, 4));
-        assertEquals("", Obsidian.caption("  ", ctx, 4));
-
-        Path note = tmp.resolve("vault").resolve("n.md");
-        Obsidian.appendToNote(note, "![[a.png]]\ncap1\n");
-        Obsidian.appendToNote(note, "![[b.png]]\ncap2\n");
-        assertEquals("![[a.png]]\ncap1\n\n![[b.png]]\ncap2\n", Files.readString(note));
-        Files.writeString(note, "# Title"); // no trailing newline
-        Obsidian.appendToNote(note, "![[c.png]]\n");
-        assertEquals("# Title\n\n![[c.png]]\n", Files.readString(note));
-
-        // end to end through Output: attachments folder, collision-safe name, note, counter
-        s.obsidianAttachmentsFolder = tmp.resolve("vault/attachments").toString();
-        s.obsidianNote = tmp.resolve("vault/report.md").toString();
-        s.save = false; s.clipboard = false; s.saveToObsidian = true; s.figNext = 7;
-        s.filenameTemplate = "{host}_{method}";
-        Opts o = Opts.from(s);
-        BufferedImage img = new BufferedImage(20, 10, BufferedImage.TYPE_INT_RGB);
-        Output.deliver(img, s, o, ctx);
-        Output.deliver(img, s, o, ctx);
-        assertTrue(Files.exists(tmp.resolve("vault/attachments/h.example_GET.png")));
-        assertTrue(Files.exists(tmp.resolve("vault/attachments/h.example_GET-1.png")));
-        assertEquals("![[h.example_GET.png]]\n*Figure 7 – GET /api/v1/login*\n\n![[h.example_GET-1.png]]\n*Figure 8 – GET /api/v1/login*\n",
-                Files.readString(tmp.resolve("vault/report.md")));
-        assertEquals(9, s.figNext);
-        // note empty: image only, counter untouched
-        s.obsidianNote = "";
-        Output.deliver(img, s, o, ctx);
-        assertEquals(9, s.figNext);
-        assertTrue(Files.exists(tmp.resolve("vault/attachments/h.example_GET-2.png")));
     }
 
     @Test

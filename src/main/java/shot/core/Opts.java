@@ -8,7 +8,7 @@ public final class Opts {
     public Settings.Mode mode;
     public Settings.Format format;
     public Settings.Theme theme;
-    public boolean clipboard, save, obsidian, highlightSelection;
+    public boolean clipboard, save, highlightSelection;
     public final List<String> notes = new ArrayList<>();
     /** Per-capture overrides (manual highlights, header toggles, mask/pretty); null = none. */
     public Overrides overrides;
@@ -18,7 +18,7 @@ public final class Opts {
     public static Opts from(Settings s) {
         Opts o = new Opts();
         o.mode = s.mode; o.format = s.format; o.theme = s.theme;
-        o.style = s.hlStyle; o.clipboard = s.clipboard; o.save = s.save; o.obsidian = s.saveToObsidian; o.highlightSelection = s.highlightSelection;
+        o.style = s.hlStyle; o.clipboard = s.clipboard; o.save = s.save; o.highlightSelection = true;
         return o;
     }
 }

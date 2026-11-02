@@ -2,6 +2,7 @@ package shot.core;
 
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.StringSelection;
 import java.awt.datatransfer.Transferable;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -11,29 +12,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Delivers a rendered image: file, Obsidian attachments (+ note embed) and/or clipboard. Returns a status line.
- * Increments s.figNext when an embed with caption was appended; the caller should persist the settings afterwards.
- */
+/** Delivers a rendered image to a file and/or the clipboard, and puts text on the clipboard. Returns a status line. */
 public final class Output {
     private Output() {}
 
     public static String deliver(BufferedImage img, Settings s, Opts o, Map<String, String> ctx) throws IOException {
         List<String> msg = new ArrayList<>();
-        byte[] data = o.save || o.obsidian ? ShotRenderer.encode(img, o.format, 0.95f) : null;
-        String stem = Names.fileStem(s.filenameTemplate, ctx), ext = "." + o.format.ext();
-        if (o.save) msg.add("saved " + writeUnique(Path.of(s.outputDir), stem, ext, data));
-        if (o.obsidian) {
-            if (s.obsidianAttachmentsFolder == null || s.obsidianAttachmentsFolder.isBlank())
-                throw new IOException("Save to Obsidian is on but the attachments folder is not set");
-            Path f = writeUnique(Path.of(s.obsidianAttachmentsFolder.trim()), stem, ext, data);
-            msg.add("saved to Obsidian attachments " + f);
-            if (s.obsidianNote != null && !s.obsidianNote.isBlank()) {
-                String caption = Obsidian.caption(s.captionTemplate, ctx, s.figNext);
-                Obsidian.appendToNote(Path.of(s.obsidianNote.trim()), Obsidian.embed(f.getFileName().toString(), caption));
-                msg.add("appended embed to " + s.obsidianNote + (caption.isEmpty() ? "" : " (" + caption + ")"));
-                s.figNext++;
-            }
+        if (o.save) {
+            byte[] data = ShotRenderer.encode(img, o.format, 0.95f);
+            msg.add("saved " + writeUnique(Path.of(s.outputDir), Names.fileStem(s.filenameTemplate, ctx), "." + o.format.ext(), data));
         }
         if (o.clipboard) {
             try {
@@ -42,12 +29,22 @@ public final class Output {
                     public boolean isDataFlavorSupported(DataFlavor f) { return DataFlavor.imageFlavor.equals(f); }
                     public Object getTransferData(DataFlavor f) { return img; }
                 }, null);
-                msg.add("copied to clipboard");
+                msg.add("image copied to clipboard");
             } catch (java.awt.HeadlessException | IllegalStateException e) {
                 msg.add("clipboard unavailable");
             }
         }
         return msg.isEmpty() ? "rendered (no output selected)" : String.join(", ", msg);
+    }
+
+    /** Copies text to the clipboard; returns a status line. */
+    public static String copyText(String text) {
+        try {
+            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+            return "text copied to clipboard (" + text.length() + " chars)";
+        } catch (java.awt.HeadlessException | IllegalStateException e) {
+            return "clipboard unavailable";
+        }
     }
 
     /** Writes dir/stem+ext, or dir/stem-1+ext etc. if taken. Returns the path written. */

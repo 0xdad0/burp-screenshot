@@ -67,7 +67,7 @@ public final class ShotRenderer {
             Doc d = docs.get(i);
             panels.add(Layout.layout(d, fm::charWidth, plan.widths()[i] - 2 * pad, s.wrap, s.maxBodyLines));
             label[i] = s.showLabels ? (d.request ? s.requestLabel : s.responseLabel) : "";
-            status[i] = !d.request && s.showStatus ? status(res, s.statusTemplate, ctx) : "";
+            status[i] = !d.request && s.showStatus ? status(res, "{status}, {size}, {elapsed}", ctx) : "";
             bar[i] = label[i].isEmpty() && status[i].isEmpty() ? 0 : barH;
             ph[i] = bar[i] + 2 * pad + Math.max(1, panels.get(i).size()) * lineH;
         }

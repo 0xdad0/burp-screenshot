@@ -169,15 +169,18 @@ final class EditorWindow extends JDialog {
         main.setResizeWeight(0.6);
 
         // ---- bottom buttons
-        JButton promote = new JButton("Save as rule..."), save = new JButton("Save"), copy = new JButton("Copy"),
-                obs = new JButton("Save to Obsidian"), cancel = new JButton("Cancel");
+        JButton promote = new JButton("Save as rule..."), save = new JButton("Save image"), copy = new JButton("Copy image"),
+                cancel = new JButton("Close"), txReq = new JButton("Copy request text"), txRes = new JButton("Copy response text"),
+                txBoth = new JButton("Copy both as text");
         promote.addActionListener(e -> saveAsRule());
-        save.addActionListener(e -> deliver(true, false, false));
-        copy.addActionListener(e -> deliver(false, true, false));
-        obs.addActionListener(e -> deliver(false, false, true));
+        save.addActionListener(e -> deliver(true, false));
+        copy.addActionListener(e -> deliver(false, true));
+        txReq.addActionListener(e -> copyText(TextCopy.Which.REQUEST));
+        txRes.addActionListener(e -> copyText(TextCopy.Which.RESPONSE));
+        txBoth.addActionListener(e -> copyText(TextCopy.Which.BOTH));
         cancel.addActionListener(e -> dispose());
         JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
-        btns.add(promote); btns.add(save); btns.add(copy); btns.add(obs); btns.add(cancel);
+        btns.add(promote); btns.add(txReq); btns.add(txRes); btns.add(txBoth); btns.add(save); btns.add(copy); btns.add(cancel);
         JPanel south = new JPanel(new BorderLayout());
         status.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
         south.add(status, BorderLayout.CENTER);
@@ -608,13 +611,22 @@ final class EditorWindow extends JDialog {
         }
     }
 
-    private void deliver(boolean file, boolean clip, boolean obs) {
+    /** Text of this message with THIS capture's header toggles, mask and pretty-print switches, per the profile's text options. */
+    private void copyText(TextCopy.Which which) {
+        List<String> notes = new ArrayList<>();
+        String t = TextCopy.one(s, req, res, which, ov, HeaderFilter.readShared(s.sharedHeadersFile, notes));
+        if (t.isBlank()) { setStatus("Nothing to copy (message missing).", true); return; }
+        String st = Output.copyText(t);
+        setStatus(st, false);
+        log.accept(st);
+    }
+
+    private void deliver(boolean file, boolean clip) {
         try {
             Opts o = opts();
-            o.save = file; o.clipboard = clip; o.obsidian = obs;
+            o.save = file; o.clipboard = clip;
             BufferedImage img = ShotRenderer.render(req, res, s, o, null, null, ctx);
-            String st = Output.deliver(img, s, o, ctx); // same delivery code as the menu actions (file, clipboard, Obsidian, caption, counter)
-            persist.run(); // figure counter
+            String st = Output.deliver(img, s, o, ctx); // same delivery code as the menu actions
             setStatus(st, false);
             log.accept(st);
         } catch (Exception ex) {

@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="shot.EditorLogicTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-11-02T08:49:54.125Z" hostname="HCON-PC136" time="0.092">
+<testsuite name="shot.EditorLogicTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-11-02T09:14:50.771Z" hostname="HCON-PC136" time="0.074">
   <properties/>
   <testcase name="multiLineAndWrapped()" classname="shot.EditorLogicTest" time="0.006"/>
-  <testcase name="renderWithOverridesAndSamples()" classname="shot.EditorLogicTest" time="0.037"/>
-  <testcase name="displayMapping()" classname="shot.EditorLogicTest" time="0.004"/>
-  <testcase name="headerToggles()" classname="shot.EditorLogicTest" time="0.009"/>
-  <testcase name="manualNonAsciiAndReanchor()" classname="shot.EditorLogicTest" time="0.004"/>
-  <testcase name="undoRedo()" classname="shot.EditorLogicTest" time="0.011"/>
-  <testcase name="promoteSuggestions()" classname="shot.EditorLogicTest" time="0.01"/>
-  <testcase name="burpSelectionToManual()" classname="shot.EditorLogicTest" time="0.001"/>
+  <testcase name="renderWithOverridesAndSamples()" classname="shot.EditorLogicTest" time="0.032"/>
+  <testcase name="displayMapping()" classname="shot.EditorLogicTest" time="0.003"/>
+  <testcase name="headerToggles()" classname="shot.EditorLogicTest" time="0.01"/>
+  <testcase name="manualNonAsciiAndReanchor()" classname="shot.EditorLogicTest" time="0.003"/>
+  <testcase name="undoRedo()" classname="shot.EditorLogicTest" time="0.005"/>
+  <testcase name="promoteSuggestions()" classname="shot.EditorLogicTest" time="0.007"/>
+  <testcase name="burpSelectionToManual()" classname="shot.EditorLogicTest" time="0.002"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

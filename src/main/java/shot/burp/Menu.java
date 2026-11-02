@@ -51,7 +51,6 @@ final class Menu implements ContextMenuItemsProvider {
             if (r.saveAsDefault()) {
                 Opts o = r.opts();
                 s.mode = o.mode; s.format = o.format; s.theme = o.theme; s.clipboard = o.clipboard; s.save = o.save;
-                s.saveToObsidian = o.obsidian; s.highlightSelection = o.highlightSelection;
             }
             ext.persist(); // also stores the active profile choice
             if (r.edit()) edit(items, s, r.opts(), fsel);
@@ -61,7 +60,13 @@ final class Menu implements ContextMenuItemsProvider {
         quick.addActionListener(a -> run(items, ext.settings(), Opts.from(ext.settings()), fsel));
         JMenuItem edit = new JMenuItem("Screenshot (edit highlights...)");
         edit.addActionListener(a -> edit(items, ext.settings(), Opts.from(ext.settings()), fsel));
-        return List.of(dialog, quick, edit);
+        JMenu copy = new JMenu("Copy as text");
+        for (var w : TextCopy.Which.values()) {
+            JMenuItem mi = new JMenuItem(w == TextCopy.Which.REQUEST ? "Copy request" : w == TextCopy.Which.RESPONSE ? "Copy response" : "Copy request + response");
+            mi.addActionListener(a -> copyText(items, w));
+            copy.add(mi);
+        }
+        return List.of(dialog, quick, edit, copy);
     }
 
     /** Selection range plus literal per-line fallback rules (used only when exact mapping is impossible). */
@@ -116,6 +121,22 @@ final class Menu implements ContextMenuItemsProvider {
         w.setVisible(true);
     }
 
+    /** Text of the selected rows (processed like the screenshot, per the active profile) to the clipboard, rows separated by a rule. */
+    private void copyText(List<HttpRequestResponse> items, TextCopy.Which which) {
+        Settings s = ext.settings();
+        List<String> notes = new ArrayList<>();
+        List<String> shared = HeaderFilter.readShared(s.sharedHeadersFile, notes);
+        List<String> rows = new ArrayList<>();
+        for (HttpRequestResponse rr : items) {
+            Job j = job(rr);
+            String t = TextCopy.one(s, j.req(), j.res(), which, null, shared);
+            if (!t.isBlank()) rows.add(t);
+        }
+        for (String n : notes) ext.api().logging().logToOutput("Burp Screenshot: " + n);
+        if (rows.isEmpty()) { ext.api().logging().raiseInfoEvent("Burp Screenshot: nothing to copy (message missing)"); return; }
+        ext.api().logging().raiseInfoEvent("Burp Screenshot: " + Output.copyText(TextCopy.many(rows)));
+    }
+
     private void run(List<HttpRequestResponse> items, Settings s, Opts o, Sel sel) {
         Sel use = o.highlightSelection ? sel : null;
         List<Job> jobs = new ArrayList<>();
@@ -127,7 +148,6 @@ final class Menu implements ContextMenuItemsProvider {
                     var img = ShotRenderer.render(j.req(), j.res(), s, o, null, use, j.ctx());
                     String status = Output.deliver(img, s, o, j.ctx());
                     for (String n : o.notes) ext.api().logging().logToOutput("Burp Screenshot: " + n);
-                    ext.persist(); // figure counter may have changed
                     ext.api().logging().raiseInfoEvent("Burp Screenshot: " + status);
                 } catch (Exception ex) {
                     ext.api().logging().raiseErrorEvent("Burp Screenshot failed: " + ex);
