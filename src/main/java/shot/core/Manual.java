@@ -11,6 +11,13 @@ import java.util.List;
  */
 public record Manual(int id, boolean request, int line0, int col0, int line1, int col1, int src0, int src1, int rgb, int width, String text) {
 
+    /** rgb values below -1 mark per-capture edits that are not highlights: solid-bar masking and collapsing whole lines. */
+    public static final int MASK = -2, COLLAPSE = -3;
+
+    public boolean isMask() { return rgb == MASK; }
+
+    public boolean isCollapse() { return rgb == COLLAPSE; }
+
     public Manual withId(int newId) { return new Manual(newId, request, line0, col0, line1, col1, src0, src1, rgb, width, text); }
 
     public Manual withStyle(int newRgb, int newWidth) { return new Manual(id, request, line0, col0, line1, col1, src0, src1, newRgb, newWidth, text); }
@@ -123,8 +130,16 @@ public record Manual(int id, boolean request, int line0, int col0, int line1, in
     public static void apply(Doc doc, List<Manual> resolved) {
         int k = 0;
         for (Manual m : resolved) {
+            if (m.isCollapse()) continue; // handled by Prep.collapse after all line-indexed work is done
             int gid = m.id() > 0 ? m.id() : 500_000 + k++;
-            for (int[] p : pieces(doc, m)) doc.lines.get(p[0]).spans.add(new Doc.Span(p[1], p[2], m.rgb, m.width, -2, gid));
+            for (int[] p : pieces(doc, m)) {
+                Doc.Line l = doc.lines.get(p[0]);
+                if (m.isMask()) { // same length as before, so every span and map stays valid
+                    StringBuilder sb = new StringBuilder(l.text);
+                    for (int i = p[1]; i < p[2]; i++) sb.setCharAt(i, Highlighter.MASK_CHAR);
+                    l.text = sb.toString();
+                } else l.spans.add(new Doc.Span(p[1], p[2], m.rgb, m.width, -2, gid));
+            }
         }
     }
 }

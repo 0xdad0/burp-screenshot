@@ -45,6 +45,8 @@ public final class Doc {
     public final List<Removed> removed = new ArrayList<>();
     /** Set when an editor selection could not be mapped and the literal fallback was used. */
     public String selectionNote;
+    /** Rules or masks skipped for this message (for example a regex that ran out of its time budget). */
+    public final List<String> warnings = new ArrayList<>();
     /** Manual highlights of this side after re-anchoring (line -1 = not currently displayed). */
     public List<Manual> manual = new ArrayList<>();
 

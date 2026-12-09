@@ -64,6 +64,7 @@ class TextCopyTest {
     @Test
     void perCaptureOverridesTruncateBinaryDecoded() throws Exception {
         Settings s = new Settings();
+        s.maskEnabled = false;
         Overrides ov = new Overrides();
         Doc d = Prep.prepare(REQ, true, s, new Prep.Ctx(null, null, null, ov));
         int cookie = d.removed.stream().filter(r -> r.text().startsWith("Cookie")).findFirst().orElseThrow().idx();

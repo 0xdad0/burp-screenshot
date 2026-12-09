@@ -18,11 +18,16 @@ public final class Output {
 
     public static String deliver(BufferedImage img, Settings s, Opts o, Map<String, String> ctx) throws IOException {
         List<String> msg = new ArrayList<>();
+        Path saved = null;
         if (o.save) {
             byte[] data = ShotRenderer.encode(img, o.format, 0.95f);
-            msg.add("saved " + writeUnique(Path.of(s.outputDir), Names.fileStem(s.filenameTemplate, ctx), "." + o.format.ext(), data));
+            saved = writeUnique(Path.of(s.outputDir), Names.fileStem(s.filenameTemplate, ctx), "." + o.format.ext(), data);
+            msg.add("saved " + saved);
         }
-        if (o.clipboard) {
+        if (o.clipboard && s.embedClipboard && saved != null) {
+            msg.add(copyText(embed(saved, s, ctx)));
+            s.figureCounter++; // callers persist the profile
+        } else if (o.clipboard) {
             try {
                 Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new Transferable() {
                     public DataFlavor[] getTransferDataFlavors() { return new DataFlavor[]{DataFlavor.imageFlavor}; }
@@ -35,6 +40,13 @@ public final class Output {
             }
         }
         return msg.isEmpty() ? "rendered (no output selected)" : String.join(", ", msg);
+    }
+
+    /** Notes embed for a saved image: an Obsidian wikilink (resolved by file name) and the caption, {n} = figure counter. */
+    public static String embed(Path file, Settings s, Map<String, String> ctx) {
+        Map<String, String> c = new java.util.LinkedHashMap<>(ctx);
+        c.put("n", Integer.toString(s.figureCounter));
+        return "![[" + file.getFileName() + "]]\n\n" + Names.fill(s.embedCaption, c);
     }
 
     /** Copies text to the clipboard; returns a status line. */

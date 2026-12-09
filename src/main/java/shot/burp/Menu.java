@@ -133,6 +133,7 @@ final class Menu implements ContextMenuItemsProvider {
         String profile = ext.profiles().activeName();
         EditorWindow w = new EditorWindow(ext.api().userInterface().swingUtils().suiteFrame(), profile, s, j.req(), j.res(), j.ctx(), o,
                 o.highlightSelection ? sel : null, ext::persist, m -> ext.api().logging().logToOutput("Burp Screenshot: " + m));
+        ext.track(w);
         w.setVisible(true);
     }
 
@@ -156,12 +157,13 @@ final class Menu implements ContextMenuItemsProvider {
         Sel use = o.highlightSelection ? sel : null;
         List<Job> jobs = new ArrayList<>();
         for (HttpRequestResponse rr : items) jobs.add(job(rr)); // snapshot on the calling thread, render off the EDT
-        Thread t = new Thread(() -> {
+        ext.submit(() -> {
             for (Job j : jobs) {
                 try {
                     o.notes.clear();
                     var img = ShotRenderer.render(j.req(), j.res(), s, o, null, use, j.ctx());
                     String status = Output.deliver(img, s, o, j.ctx());
+                    if (s.embedClipboard) ext.persist(); // the figure counter moved
                     for (String n : o.notes) ext.api().logging().logToOutput("Burp Screenshot: " + n);
                     ext.api().logging().raiseInfoEvent("Burp Screenshot: " + status);
                 } catch (Exception ex) {
@@ -169,8 +171,6 @@ final class Menu implements ContextMenuItemsProvider {
                     ext.api().logging().logToError("Burp Screenshot failed", ex);
                 }
             }
-        }, "burp-screenshot");
-        t.setDaemon(true);
-        t.start();
+        });
     }
 }

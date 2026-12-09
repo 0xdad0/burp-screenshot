@@ -30,7 +30,7 @@ public final class Shapes {
     public record Geometry(List<Rect> rects, List<Pt> polygon) {}
 
     /** A drawable highlight: its group id, colour/width and geometry. */
-    public record Placed(int gid, int rgb, int width, Geometry geo) {}
+    public record Placed(int gid, int rgb, int width, Geometry geo, int rule, String text) {}
 
     /**
      * @param rows consecutive rows of ONE span, top to bottom; padX is added left and right of the text extent.
@@ -101,6 +101,7 @@ public final class Shapes {
                                      double boxTop, double boxH, double padX) {
         Map<Integer, List<Row>> rows = new LinkedHashMap<>();
         Map<Integer, int[]> look = new LinkedHashMap<>();
+        Map<Integer, String> first = new LinkedHashMap<>();
         int uniq = 0;
         for (int i = 0; i < lines.size(); i++) {
             Layout.VLine v = lines.get(i);
@@ -112,13 +113,14 @@ public final class Shapes {
                 double top = oy + i * lineH + boxTop;
                 int key = sp.gid() >= 0 ? sp.gid() : -(1 + uniq++); // ungrouped pieces stay independent shapes
                 rows.computeIfAbsent(key, g -> new ArrayList<>()).add(new Row(x0, x1, top, top + boxH));
-                look.putIfAbsent(key, new int[]{sp.rgb(), sp.width()});
+                look.putIfAbsent(key, new int[]{sp.rgb(), sp.width(), sp.rule()});
+                first.putIfAbsent(key, t.substring(s, e));
             }
         }
         List<Placed> out = new ArrayList<>();
         for (var en : rows.entrySet()) {
             int[] st = look.get(en.getKey());
-            out.add(new Placed(en.getKey(), st[0], st[1], build(style, en.getValue(), padX)));
+            out.add(new Placed(en.getKey(), st[0], st[1], build(style, en.getValue(), padX), st[2], first.get(en.getKey())));
         }
         return out;
     }

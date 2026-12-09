@@ -17,7 +17,13 @@ public final class Settings {
             "Accept-Encoding", "Accept-Language", "Connection", "Upgrade-Insecure-Requests", "Sec-Fetch-*", "Sec-Ch-Ua*");
     public static final List<String> DEFAULT_MASK = List.of(
             "(?i)(?<=password=)[^&\\s]+",
-            "(?i)(?<=\"(?:password|secret|token)\"\\s{0,3}:\\s{0,3}\")[^\"]+");
+            "(?i)(?<=\"(?:password|secret|token)\"\\s{0,3}:\\s{0,3}\")[^\"]+",
+            "(?i)(?<=^Authorization:\\s{0,3})\\S.*",
+            "(?i)(?<=\\bBearer\\s{1,3})[A-Za-z0-9._~+/=-]+",
+            "eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*",
+            "(?i)(?<=^Set-Cookie:\\s{0,3}[^=\\s;]{1,64}=)[^;\\s]+",
+            "(?i)(?<=^Cookie:[^\\r\\n]{0,400}?\\b[^=\\s;]{1,64}=)[^;\\s]+",
+            "(?i)(?<=(?:api[_-]?key|x-api-key)[\"']?\\s{0,3}[:=]\\s{0,3}[\"']?)[^\"'&\\s,;]+");
 
     // image layout
     public static final int MIN_WIDTH = 200, MAX_WIDTH = 6000;
@@ -27,6 +33,10 @@ public final class Settings {
     public int width = 900, fontSize = 13, padding = 14, maxBodyLines = 40, borderWidth = 2;
     public String fontFamily = "Consolas", borderColor = "#E02020";
     public boolean wrap = true, rounded = true;
+    /** Image scale for crisp output in documents (1..3): layout is unchanged, pixels are multiplied. */
+    public int scale = 1;
+    /** Numbered badges on every highlight, optionally with a legend strip under the image. */
+    public boolean callouts = false, calloutLegend = false;
     public boolean prettyJson = false, colorJson = true;
     public boolean showLabels = true, showStatus = false;
     public String requestLabel = "Request", responseLabel = "Response";
@@ -43,10 +53,14 @@ public final class Settings {
     public String outputDir = System.getProperty("user.home") + java.io.File.separator + "burp-screenshots";
     public String filenameTemplate = "{date}_{time}_{host}_{method}_{path}";
     public String watermark = "";
+    /** Notes workflow: the clipboard gets "![[file]]" plus a caption instead of the image (needs "save"). {n} = figure counter. */
+    public boolean embedClipboard = false;
+    public String embedCaption = "*Figure {n} – {method} {host}{path}*";
+    public int figureCounter = 1;
     // headers, masking, highlight rules
     public List<String> removeHeaders = new ArrayList<>(DEFAULT_REMOVE);
     public String sharedHeadersFile = "";
-    public boolean maskEnabled = false;
+    public boolean maskEnabled = true; // on by default: these images end up in client reports
     public List<String> maskPatterns = new ArrayList<>(DEFAULT_MASK);
     public List<Rule> rules = new ArrayList<>();
     // text copy
@@ -86,6 +100,8 @@ public final class Settings {
         m.put("mode", mode.name()); m.put("format", format.name()); m.put("theme", theme.name());
         m.put("clipboard", clipboard); m.put("save", save); m.put("outputDir", outputDir);
         m.put("filenameTemplate", filenameTemplate); m.put("watermark", watermark);
+        m.put("embedClipboard", embedClipboard); m.put("embedCaption", embedCaption); m.put("figureCounter", figureCounter);
+        m.put("scale", scale); m.put("callouts", callouts); m.put("calloutLegend", calloutLegend);
         m.put("removeHeaders", new ArrayList<Object>(removeHeaders)); m.put("sharedHeadersFile", sharedHeadersFile);
         m.put("borderColor", borderColor); m.put("borderWidth", borderWidth); m.put("rounded", rounded); m.put("multiLineStyle", hlStyle.name());
         m.put("maskEnabled", maskEnabled); m.put("maskPatterns", new ArrayList<Object>(maskPatterns));
@@ -119,6 +135,10 @@ public final class Settings {
         s.clipboard = b(m, "clipboard", s.clipboard); s.save = b(m, "save", s.save);
         s.outputDir = str(m, "outputDir", s.outputDir); s.filenameTemplate = str(m, "filenameTemplate", s.filenameTemplate);
         s.watermark = str(m, "watermark", s.watermark);
+        s.embedClipboard = b(m, "embedClipboard", s.embedClipboard); s.embedCaption = str(m, "embedCaption", s.embedCaption);
+        s.figureCounter = Math.max(1, i(m, "figureCounter", s.figureCounter));
+        s.scale = Math.min(3, Math.max(1, i(m, "scale", s.scale))); s.callouts = b(m, "callouts", s.callouts);
+        s.calloutLegend = b(m, "calloutLegend", s.calloutLegend);
         if (m.get("removeHeaders") instanceof List<?> l) s.removeHeaders = strs(l);
         s.sharedHeadersFile = str(m, "sharedHeadersFile", s.sharedHeadersFile);
         s.borderColor = str(m, "borderColor", s.borderColor); s.borderWidth = Math.max(1, i(m, "borderWidth", s.borderWidth));

@@ -44,7 +44,9 @@ public final class ShotRenderer {
             byte[] raw = isReq ? req : res;
             if (!(isReq ? wantReq : wantRes) || raw == null || raw.length == 0) continue;
             Doc d = Prep.prepare(raw, isReq, s, new Prep.Ctx(shared, extra, sel != null && sel.request() == isReq ? sel : null, o.overrides));
+            Prep.collapse(d);
             if (d.selectionNote != null) o.notes.add(d.selectionNote);
+            o.notes.addAll(d.warnings);
             docs.add(d);
         }
         if (docs.isEmpty()) throw new IllegalArgumentException("Nothing to render for mode " + o.mode + " (message missing)");
@@ -74,6 +76,24 @@ public final class ShotRenderer {
             bar[i] = label[i].isEmpty() && status[i].isEmpty() ? 0 : barH;
             ph[i] = bar[i] + 2 * pad + Math.max(1, panels.get(i).size()) * lineH;
         }
+        // numbered callouts: same traversal order as drawPanel, so the legend numbers match the badges
+        Shapes.Style style = o.style != null ? o.style : s.hlStyle;
+        List<Leg> legend = new ArrayList<>();
+        int[] num = s.callouts ? new int[]{0} : null;
+        int[] first = new int[n];
+        if (num != null) {
+            for (int i = 0; i < n; i++) {
+                first[i] = num[0];
+                for (Shapes.Placed p : Shapes.place(panels.get(i), fm::charWidth, style, 0, 0, lineH, 1, fm.getHeight() + 4, 3)) {
+                    num[0]++;
+                    if (s.calloutLegend) legend.add(new Leg(num[0], p.rgb() >= 0 ? p.rgb() : Highlighter.parseColor(s.borderColor, 0xE02020), legendText(s, p)));
+                }
+            }
+        }
+        int k = Math.min(3, Math.max(1, s.scale));
+        Font small0 = font.deriveFont(Math.max(8f, s.fontSize - 2f));
+        int shown = Math.min(legend.size(), MAX_LEGEND), legLine = fontHeight(small0) + 3;
+        int legH = shown == 0 ? 0 : shown * legLine + (legend.size() > shown ? legLine : 0) + pad;
         int w = plan.imageWidth(), h;
         if (side) h = Math.max(ph[0], ph[1]);
         else if (n == 2) h = ph[0] + ph[1] + 1;
@@ -83,15 +103,16 @@ public final class ShotRenderer {
         Font small = font.deriveFont(Math.max(8f, s.fontSize - 2f));
         int capH = caption.isEmpty() ? 0 : fontHeight(small) + pad / 2 + 2;
 
-        BufferedImage img = new BufferedImage(w, h + capH, BufferedImage.TYPE_INT_RGB);
+        BufferedImage img = new BufferedImage(w * k, (h + legH + capH) * k, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         hints(g);
+        g.scale(k, k); // everything below is drawn in 1x layout coordinates; k only multiplies the pixels
         g.setColor(new Color(pal.bg));
-        g.fillRect(0, 0, w, h + capH);
+        g.fillRect(0, 0, w, h + legH + capH);
         for (int i = 0; i < n; i++) {
             int ox = side && i == 1 ? plan.widths()[0] + plan.gap() : 0, oy = side || i == 0 ? 0 : ph[0] + 1;
             if (bar[i] > 0) drawBar(g, font, fm, pal, ox, oy, plan.widths()[i], bar[i], pad, label[i], status[i]);
-            drawPanel(g, font, fm, panels.get(i), ox, oy + bar[i], s, pal, lineH, o.style != null ? o.style : s.hlStyle);
+            drawPanel(g, font, fm, panels.get(i), ox, oy + bar[i], s, pal, lineH, style, k, num == null ? -1 : first[i]);
         }
         g.setColor(new Color(pal.sep));
         if (side && s.sideStretch && plan.gap() >= 1) g.fillRect(plan.widths()[0] + (plan.gap() - 1) / 2, 0, 1, h);
@@ -100,11 +121,12 @@ public final class ShotRenderer {
             g.drawRect(plan.widths()[0] + plan.gap(), 0, plan.widths()[1] - 1, ph[1] - 1);
         }
         if (n == 2 && !side) g.fillRect(0, ph[0], w, 1);
+        if (legH > 0) drawLegend(g, small, pal, legend.subList(0, shown), legend.size() - shown, w, h, pad, legLine);
         if (capH > 0) {
             g.setFont(small);
             g.setColor(new Color(pal.muted));
             FontMetrics sf = g.getFontMetrics();
-            g.drawString(caption, Math.max(pad, w - pad - sf.stringWidth(caption)), h + sf.getAscent() + 1);
+            g.drawString(caption, Math.max(pad, w - pad - sf.stringWidth(caption)), h + legH + sf.getAscent() + 1);
         }
         g.dispose();
         return img;
@@ -191,8 +213,55 @@ public final class ShotRenderer {
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
     }
 
+    private record Leg(int n, int rgb, String text) {}
+
+    private static final int MAX_LEGEND = 20;
+
+    /** "Rule label: matched text" (the text is the displayed one, so masked characters stay masked). */
+    private static String legendText(Settings s, Shapes.Placed p) {
+        String label = p.rule() >= 0 && p.rule() < s.rules.size() ? s.rules.get(p.rule()).label() : p.rule() == -2 ? "Highlight" : "Selection";
+        String t = p.text() == null ? "" : p.text().strip();
+        if (t.length() > 60) t = t.substring(0, 57) + "...";
+        return t.isEmpty() ? label : label + ": " + t;
+    }
+
+    /** Filled circle with the number, text colour chosen for contrast. */
+    private static void badge(Graphics2D g, Font font, int num, double cx, double cy, double d, int rgb) {
+        g.setColor(new Color(rgb));
+        g.fill(new java.awt.geom.Ellipse2D.Double(cx - d / 2, cy - d / 2, d, d));
+        g.setColor(Color.WHITE);
+        g.setStroke(new BasicStroke(1f));
+        g.draw(new java.awt.geom.Ellipse2D.Double(cx - d / 2, cy - d / 2, d, d));
+        int lum = (((rgb >> 16) & 0xFF) * 299 + ((rgb >> 8) & 0xFF) * 587 + (rgb & 0xFF) * 114) / 1000;
+        g.setColor(lum > 170 ? Color.BLACK : Color.WHITE);
+        g.setFont(font.deriveFont(Font.BOLD, (float) Math.max(7, d * 0.62)));
+        FontMetrics f = g.getFontMetrics();
+        String t = Integer.toString(num);
+        g.drawString(t, (float) (cx - f.stringWidth(t) / 2.0), (float) (cy + (f.getAscent() - f.getDescent()) / 2.0));
+    }
+
+    private static void drawLegend(Graphics2D g, Font small, Palette pal, List<Leg> legs, int more, int w, int top, int pad, int line) {
+        g.setColor(new Color(pal.sep));
+        g.fillRect(0, top, w, 1);
+        g.setFont(small);
+        FontMetrics f = g.getFontMetrics();
+        int y = top + pad / 2;
+        double d = f.getHeight() * 0.95;
+        for (Leg l : legs) {
+            badge(g, small, l.n(), pad + d / 2, y + line / 2.0, d, l.rgb());
+            g.setFont(small);
+            g.setColor(new Color(pal.fg));
+            g.drawString(l.text(), (float) (pad + d + 6), y + (line + f.getAscent() - f.getDescent()) / 2f - 1);
+            y += line;
+        }
+        if (more > 0) {
+            g.setColor(new Color(pal.muted));
+            g.drawString("+ " + more + " more", (float) (pad + d + 6), y + (line + f.getAscent() - f.getDescent()) / 2f - 1);
+        }
+    }
+
     private static void drawPanel(Graphics2D g, Font font, FontMetrics fm, List<Layout.VLine> lines, int ox, int oy,
-                                  Settings s, Palette pal, int lineH, Shapes.Style style) {
+                                  Settings s, Palette pal, int lineH, Shapes.Style style, int scale, int firstBadge) {
         g.setFont(font);
         int asc = fm.getAscent(), fh = fm.getHeight();
         int defRgb = Highlighter.parseColor(s.borderColor, 0xE02020);
@@ -215,11 +284,14 @@ public final class ShotRenderer {
                     g.fillRect(xs[k], top + 3, xs[e] - xs[k], fh);
                 } else {
                     g.setColor(new Color(cs[k]));
-                    g.drawString(t.substring(k, e), xs[k], base);
+                    // scaled output: per-glyph placement from the 1x metrics, so text can never drift away from its highlight box
+                    if (scale > 1) for (int c = k; c < e; c++) g.drawString(String.valueOf(t.charAt(c)), xs[c], base);
+                    else g.drawString(t.substring(k, e), xs[k], base);
                 }
             }
         }
         // highlight shapes: ONE shape per logical span (a wrapped match or a multi-line selection is not split) in the chosen style
+        int badgeNo = firstBadge;
         for (Shapes.Placed p : Shapes.place(lines, fm::charWidth, style, ox + s.padding, oy + s.padding, lineH, 1, fh + 4, 3)) {
             int bw = p.width() > 0 ? p.width() : s.borderWidth;
             g.setColor(new Color(p.rgb() >= 0 ? p.rgb() : defRgb));
@@ -236,6 +308,13 @@ public final class ShotRenderer {
                 g.draw(path);
             } else {
                 for (Shapes.Rect r : p.geo().rects()) g.draw(new RoundRectangle2D.Double(r.x(), r.y(), r.w(), r.h(), arc, arc));
+            }
+            if (firstBadge >= 0) { // numbered callout on the shape's top-left corner
+                double bx = Double.MAX_VALUE, by = Double.MAX_VALUE, d = fh * 0.95;
+                if (p.geo().polygon() != null) for (Shapes.Pt pt : p.geo().polygon()) { bx = Math.min(bx, pt.x()); by = Math.min(by, pt.y()); }
+                else for (Shapes.Rect r : p.geo().rects()) { bx = Math.min(bx, r.x()); by = Math.min(by, r.y()); }
+                badge(g, font, ++badgeNo, Math.max(d / 2 + 1, bx - d * 0.15), Math.max(d / 2 + 1, by - d * 0.3), d, p.rgb() >= 0 ? p.rgb() : defRgb);
+                g.setFont(font);
             }
         }
     }

@@ -30,13 +30,18 @@ final class SettingsPanel extends JPanel {
     private final JComboBox<Settings.Format> format = new JComboBox<>(Settings.Format.values());
     private final JComboBox<Settings.Theme> theme = new JComboBox<>(Settings.Theme.values());
     private final JCheckBox clip = new JCheckBox("Copy image to clipboard"), save = new JCheckBox("Save image to file");
-    private final JTextField outDir = new JTextField(24), template = new JTextField(24), watermark = new JTextField(24);
+    private final JTextField outDir = new JTextField(24), template = new JTextField(24), watermark = new JTextField(24),
+            captionTpl = new JTextField(24);
+    private final JCheckBox embed = new JCheckBox("Copy a notes embed (![[file]] + caption) instead of the image; needs \"Save image to file\"");
+    private final JLabel figureLbl = new JLabel();
     // image
     private final JSpinner width = spin(900, Settings.MIN_WIDTH, Settings.MAX_WIDTH), fontSize = spin(13, 6, 72), padding = spin(14, 8, 200), maxBody = spin(40, 0, 100000);
     private final JComboBox<String> font = new JComboBox<>(new String[]{"Consolas", "Monospaced", "Courier New", "Menlo", "DejaVu Sans Mono", "JetBrains Mono"});
     private final JCheckBox wrap = new JCheckBox("Wrap long lines (off: truncate with ...)");
-    private final JCheckBox prettyJson = new JCheckBox("Pretty-print JSON bodies"), colorJson = new JCheckBox("Color JSON tokens"),
+    private final JCheckBox prettyJson = new JCheckBox("Pretty-print JSON, XML and HTML bodies"), colorJson = new JCheckBox("Color JSON tokens"),
             showLabels = new JCheckBox("Title bars"), showStatus = new JCheckBox("Status line on the response bar (HTTP 200 OK, 1.2 KB, 85 ms)");
+    private final JSpinner scale = spin(1, 1, 3);
+    private final JCheckBox callouts = new JCheckBox("Numbered badges on highlights"), calloutLegend = new JCheckBox("Legend strip under the image (rule or selection text per badge)");
     private final JTextField quickWidths = new JTextField(20), reqLabel = new JTextField(10), resLabel = new JTextField(10);
     // side by side
     private final JSpinner ratio = spin(50, 20, 80), gap = spin(1, 0, 200), maxTotal = spin(2400, 0, 20000);
@@ -126,10 +131,19 @@ final class SettingsPanel extends JPanel {
         row(out, "Folder", withButton(outDir, browse(outDir, JFileChooser.DIRECTORIES_ONLY)));
         row(out, "File name ({date} {time} {host} {method} {path})", template);
         row(out, "Caption (same placeholders)", watermark);
+        JButton resetFig = new JButton("Reset counter to 1");
+        resetFig.addActionListener(a -> { ext.settings().figureCounter = 1; ext.persist(); figureLbl.setText("Next figure number: 1"); });
+        JPanel figRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        figRow.add(figureLbl); figRow.add(resetFig);
+        row(out, "", embed);
+        row(out, "Notes caption ({n} figure number, {host} {method} {path} ...)", captionTpl);
+        row(out, "", figRow);
 
         JPanel img = section("Image");
         row(img, "Width (px per message)", width); row(img, "Quick widths (px, comma-separated)", quickWidths); row(img, "Font", font); row(img, "Font size", fontSize); row(img, "Padding (px)", padding);
         row(img, "", wrap); row(img, "Max body lines (0 = all)", maxBody);
+        row(img, "Image scale (x pixels, crisp in documents)", scale);
+        row(img, "", callouts); row(img, "", calloutLegend);
         row(img, "", prettyJson); row(img, "", colorJson);
         JPanel labels = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         labels.add(showLabels); labels.add(new JLabel("Request")); labels.add(reqLabel); labels.add(new JLabel("Response")); labels.add(resLabel);
@@ -311,6 +325,8 @@ final class SettingsPanel extends JPanel {
             format.setSelectedItem(s.format); theme.setSelectedItem(s.theme);
             clip.setSelected(s.clipboard); save.setSelected(s.save);
             outDir.setText(s.outputDir); template.setText(s.filenameTemplate); watermark.setText(s.watermark);
+            embed.setSelected(s.embedClipboard); captionTpl.setText(s.embedCaption); figureLbl.setText("Next figure number: " + s.figureCounter);
+            scale.setValue(s.scale); callouts.setSelected(s.callouts); calloutLegend.setSelected(s.calloutLegend);
             quickWidths.setText(s.quickWidths); width.setValue(s.width); fontSize.setValue(s.fontSize); padding.setValue(s.padding); maxBody.setValue(s.maxBodyLines);
             font.setSelectedItem(s.fontFamily); wrap.setSelected(s.wrap);
             prettyJson.setSelected(s.prettyJson); colorJson.setSelected(s.colorJson); showLabels.setSelected(s.showLabels);
@@ -335,6 +351,8 @@ final class SettingsPanel extends JPanel {
         s.format = (Settings.Format) format.getSelectedItem(); s.theme = (Settings.Theme) theme.getSelectedItem();
         s.clipboard = clip.isSelected(); s.save = save.isSelected();
         s.outputDir = outDir.getText().trim(); s.filenameTemplate = template.getText().trim(); s.watermark = watermark.getText();
+        s.embedClipboard = embed.isSelected(); s.embedCaption = captionTpl.getText(); s.figureCounter = ext.settings().figureCounter; // counter is owned by the captures
+        s.scale = (Integer) scale.getValue(); s.callouts = callouts.isSelected(); s.calloutLegend = calloutLegend.isSelected();
         s.quickWidths = Settings.normalizeWidths(quickWidths.getText()); s.width = (Integer) width.getValue(); s.fontSize = (Integer) fontSize.getValue(); s.padding = (Integer) padding.getValue();
         s.maxBodyLines = (Integer) maxBody.getValue();
         s.fontFamily = String.valueOf(font.getEditor().getItem()).trim(); s.wrap = wrap.isSelected();

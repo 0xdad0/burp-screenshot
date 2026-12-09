@@ -42,7 +42,7 @@ final class EditorWindow extends JDialog {
     private final JPanel paneArea = new JPanel(new BorderLayout());
     private final JComboBox<Settings.Mode> mode = new JComboBox<>(Settings.Mode.values());
     private final JCheckBox rulesCb = new JCheckBox("Also apply profile rules", true), maskCb = new JCheckBox("Mask"),
-            prettyCb = new JCheckBox("Pretty-print JSON"), wordCb = new JCheckBox("Double-click highlights word");
+            prettyCb = new JCheckBox("Pretty-print JSON/XML/HTML"), wordCb = new JCheckBox("Double-click highlights word");
     private final JComboBox<Shapes.Style> styleBox = new JComboBox<>(Shapes.Style.values());
     private int rgb = -1;
     private final JButton colorBtn = new JButton("Color: default");
@@ -117,11 +117,16 @@ final class EditorWindow extends JDialog {
         defColor.addActionListener(e -> { rgb = -1; updateColorBtn(); });
         JButton hl = new JButton("Highlight selection (Ctrl+H)");
         hl.addActionListener(e -> highlightSelection(activePane()));
+        JButton maskSel = new JButton("Mask selection"), collapse = new JButton("Collapse lines");
+        maskSel.setToolTipText("Replace the selected text with a solid bar in this capture only (precise redaction, no rule needed)");
+        collapse.setToolTipText("Replace the lines of the selection with [... N lines omitted ...] in this capture only");
+        maskSel.addActionListener(e -> markSelection(activePane(), Manual.MASK, "mask"));
+        collapse.addActionListener(e -> markSelection(activePane(), Manual.COLLAPSE, "collapse"));
         undoBtn.addActionListener(e -> { if (mm.undo()) refreshDocs(); });
         redoBtn.addActionListener(e -> { if (mm.redo()) refreshDocs(); });
         JPanel t2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
         t2.add(new JLabel("New highlights:")); t2.add(color); t2.add(defColor); t2.add(new JLabel("Border")); t2.add(widthSp);
-        t2.add(hl); t2.add(wordCb); t2.add(undoBtn); t2.add(redoBtn);
+        t2.add(hl); t2.add(wordCb); t2.add(maskSel); t2.add(collapse); t2.add(undoBtn); t2.add(redoBtn);
         JPanel north = new JPanel(new GridLayout(3, 1));
         north.add(t1);
         north.add(t3);
@@ -137,10 +142,11 @@ final class EditorWindow extends JDialog {
                 JLabel c = (JLabel) super.getListCellRendererComponent(l, v, i, sel, foc);
                 Manual m = (Manual) v;
                 String flat = m.text().replace("\n", " / ");
-                String t = flat.length() > 28 ? flat.substring(0, 25) + "..." : flat;
+                String t = m.isMask() ? "(masked)" : flat.length() > 28 ? flat.substring(0, 25) + "..." : flat; // never echo masked text
                 String where = m.hidden() ? "-" : m.multiLine() ? (m.line0() + 1) + "-" + (m.line1() + 1) : String.valueOf(m.line0() + 1);
                 c.setText((m.request() ? "Req" : "Res") + "  line" + (m.multiLine() ? "s " : " ") + where + "  \"" + t + "\"  "
-                        + (m.rgb() < 0 ? "default" : String.format("#%06X", m.rgb())) + "  w" + m.width() + (m.hidden() ? "  (hidden)" : ""));
+                        + (m.isMask() ? "MASK" : m.isCollapse() ? "COLLAPSE" : m.rgb() < 0 ? "default" : String.format("#%06X", m.rgb()))
+                        + (m.isMask() || m.isCollapse() ? "" : "  w" + m.width()) + (m.hidden() ? "  (hidden)" : ""));
                 if (m.hidden() && !sel) c.setForeground(UIManager.getColor("Label.disabledForeground"));
                 return c;
             }
@@ -385,7 +391,7 @@ final class EditorWindow extends JDialog {
                     if (off >= 0) ranges.add(new int[]{off, off + (pc[2] - pc[1])});
                 }
                 if (ranges.isEmpty()) continue;
-                int c = m.rgb() >= 0 ? m.rgb() : def;
+                int c = m.isMask() ? 0x555555 : m.isCollapse() ? 0x3366CC : m.rgb() >= 0 ? m.rgb() : def;
                 // ONE highlight over the whole range: the painter draws a single shape for all rows of the selection
                 p.getHighlighter().addHighlight(ranges.get(0)[0], ranges.get(ranges.size() - 1)[1],
                         new Box(new Color(c), m.width() > 0 ? m.width() : s.borderWidth, false, selIds.contains(m.id()), style, ranges));
@@ -486,14 +492,18 @@ final class EditorWindow extends JDialog {
         return 0;
     }
 
-    private void highlightSelection(int i) {
+    private void highlightSelection(int i) { markSelection(i, rgb, "highlight"); }
+
+    /** Adds the pane selection as one per-capture edit: a highlight (colour), Manual.MASK or Manual.COLLAPSE. */
+    private void markSelection(int i, int kind, String what) {
         if (disp[i] == null) return;
         int a = panes[i].getSelectionStart(), b = panes[i].getSelectionEnd();
         if (a == b) { setStatus("Select some text in the request or response pane first.", true); return; }
-        List<Manual> ms = Manual.fromSegments(docs[i], i == 0, disp[i].segments(a, b), rgb, (Integer) widthSp.getValue());
-        if (ms.isEmpty()) { setStatus("Nothing to highlight: the selection only covers removed lines or markers.", true); return; }
+        boolean plain = kind >= -1;
+        List<Manual> ms = Manual.fromSegments(docs[i], i == 0, disp[i].segments(a, b), kind, plain ? (Integer) widthSp.getValue() : 0);
+        if (ms.isEmpty()) { setStatus("Nothing to " + what + ": the selection only covers removed lines or markers.", true); return; }
         mm.add(ms);
-        setStatus("Added 1 highlight" + (ms.get(0).multiLine() ? " spanning " + (ms.get(0).line1() - ms.get(0).line0() + 1) + " lines." : "."), false);
+        setStatus("Added 1 " + what + (ms.get(0).multiLine() ? " spanning " + (ms.get(0).line1() - ms.get(0).line0() + 1) + " lines." : "."), false);
         panes[i].select(b, b);
         refreshDocs();
     }
@@ -532,6 +542,13 @@ final class EditorWindow extends JDialog {
         h.setEnabled(hasSel);
         h.addActionListener(a -> highlightSelection(side));
         m.add(h);
+        JMenuItem mk = new JMenuItem("Mask selection"), co = new JMenuItem("Collapse lines of selection");
+        mk.setEnabled(hasSel);
+        co.setEnabled(hasSel);
+        mk.addActionListener(a -> markSelection(side, Manual.MASK, "mask"));
+        co.addActionListener(a -> markSelection(side, Manual.COLLAPSE, "collapse"));
+        m.add(mk);
+        m.add(co);
         JMenuItem rule = new JMenuItem("Save as rule...");
         rule.setEnabled(hasSel || manualAt(side, off) != null);
         rule.addActionListener(a -> { Manual mm0 = hasSel ? null : manualAt(side, off); if (mm0 != null) list.setSelectedValue(mm0, true); saveAsRule(side); });
@@ -662,6 +679,7 @@ final class EditorWindow extends JDialog {
             o.save = file; o.clipboard = clip;
             BufferedImage img = ShotRenderer.render(req, res, s, o, null, null, ctx);
             String st = Output.deliver(img, s, o, ctx); // same delivery code as the menu actions
+            if (s.embedClipboard) persist.run(); // the figure counter moved
             setStatus(st, false);
             log.accept(st);
         } catch (Exception ex) {

@@ -48,6 +48,7 @@ public final class TextCopy {
             ctx = null;
         }
         Doc d = Prep.prepare(raw, request, use, ctx);
+        Prep.collapse(d);
         StringBuilder sb = new StringBuilder();
         int body = 0;
         for (Doc.Line l : d.lines) {

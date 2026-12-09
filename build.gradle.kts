@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "dev.horizon"
-version = "1.2.0"
+version = (findProperty("ver") as String?) ?: "1.3.0"
 
 repositories { mavenCentral() }
 

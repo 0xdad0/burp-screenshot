@@ -92,11 +92,12 @@ public final class Prep {
                 String disp = text;
                 int[] dm = cb;
                 JsonFmt.Pretty pj = (pretty || s.colorJson) && JsonFmt.looksLikeJson(text) ? JsonFmt.pretty(text) : null;
-                if (pj != null && pretty) {
-                    disp = pj.text();
+                JsonFmt.Pretty fmt = pj != null || !pretty || !MarkupFmt.looksLikeMarkup(text) ? pj : MarkupFmt.pretty(text); // XML/HTML
+                if (fmt != null && pretty) {
+                    disp = fmt.text();
                     if (cb != null) {
                         dm = new int[disp.length()];
-                        for (int i = 0; i < dm.length; i++) dm[i] = pj.src()[i] < 0 ? -1 : cb[pj.src()[i]];
+                        for (int i = 0; i < dm.length; i++) dm[i] = fmt.src()[i] < 0 ? -1 : cb[fmt.src()[i]];
                     }
                 }
                 List<Doc.Line> bl = new ArrayList<>();
@@ -137,6 +138,24 @@ public final class Prep {
         }
         if (mask) Highlighter.mask(doc, s.maskPatterns);
         return doc;
+    }
+
+    /**
+     * Replaces the lines of every resolved collapse highlight by one "[... N lines omitted ...]" note. Call after prepare and
+     * before layout/export (line indices of removed headers and manual highlights are stale afterwards).
+     */
+    public static void collapse(Doc doc) {
+        List<Manual> cs = new ArrayList<>();
+        for (Manual m : doc.manual) if (m.isCollapse() && !m.hidden() && m.line1() < doc.lines.size()) cs.add(m);
+        cs.sort((a, b) -> Integer.compare(b.line0(), a.line0()));
+        int floor = Integer.MAX_VALUE; // lowest line already collapsed; overlapping ranges are skipped
+        for (Manual m : cs) {
+            if (m.line1() >= floor) continue;
+            int n = m.line1() - m.line0() + 1;
+            doc.lines.subList(m.line0(), m.line1() + 1).clear();
+            doc.lines.add(m.line0(), new Doc.Line("[... " + n + (n == 1 ? " line" : " lines") + " omitted ...]", Doc.Kind.NOTE, -1));
+            floor = m.line0();
+        }
     }
 
     /** Tabs to four spaces, other control characters to '.', so one char = one cell; map (optional) is remapped alongside. */

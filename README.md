@@ -10,8 +10,10 @@ Requires JDK 21 and Gradle.
 
 ```bash
 JAVA_HOME="C:\Program Files\Eclipse Adoptium\jdk-21.0.6.7-hotspot" gradle build
-# build/libs/burp-screenshot-1.2.0.jar (single drop-in jar)
+# build/libs/burp-screenshot-1.3.0.jar (single drop-in jar)
 ```
+
+Releases: push a tag `vX.Y.Z`; CI builds and tests with `-Pver=X.Y.Z` and publishes the jar. Pushes and PRs to master only build and test.
 
 Burp: Extensions > Installed > Add > Java > select the jar.
 
@@ -36,6 +38,9 @@ Per capture, nothing is saved unless you choose so.
 
 - Select text in the request or response and press **Highlight selection** (Ctrl+H). A multi-line selection is one shape.
 - Right-click a header line to remove or restore it for this capture only. Mask and JSON pretty-print can be toggled too.
+- **Mask selection** (button or right-click) replaces the selected text with a solid bar for this capture only, without a rule;
+  **Collapse lines** replaces the lines of the selection with `[... N lines omitted ...]`. Both are listed (masked text is never
+  echoed in the list), undoable, and also apply to Copy as text.
 - **Also apply profile rules** off renders only your manual highlights.
 - **Image width** spinner (starts at the profile width; per pane in side by side) with the resulting total width shown, **Reset**
   and **Save width in profile**.
@@ -62,6 +67,18 @@ preferences. Four sub-tabs:
 Width: the profile width can be overridden per capture (dialog, quick-width menu, editor window; clamped to 200..6000 px).
 The side-by-side maximum-width fallback to stacked is checked on the resulting total width (2 x width + gap). "Quick widths"
 is a comma-separated list (default 600, 900, 1200, 1600); invalid entries are ignored.
+
+Masking is **on by default** (new profiles; saved profiles keep their own choice) with presets for `Authorization`, Bearer
+tokens, JWTs, `Set-Cookie`/`Cookie` values, `api_key` and `password=`/JSON secrets. A mask or rule regex that takes longer than
+250 ms on one line is aborted: a rule is skipped with a note, a mask hides the whole line (fail closed).
+
+Pretty-print covers JSON, XML and HTML (script/style/pre/textarea and comments are kept verbatim; HTML is indented heuristically).
+
+- **Image scale** (1 to 3): same layout, N times the pixels, for crisp images in Word/PDF.
+- **Numbered badges** on every highlight, optionally with a **legend strip** (rule name or selection text per badge, masked text stays masked).
+- **Notes embed**: with "Save image to file" and the embed option on, the clipboard gets `![[file.png]]` and a caption
+  (`Notes caption`, `{n}` = figure counter kept in the profile, Reset in Settings) instead of the image. Point the folder at the
+  vault attachments folder. With several rows selected the clipboard keeps the last one.
 
 Binary bodies are shown as `[binary N bytes]`; gzip, deflate and Brotli bodies are decoded; bodies over 256 KiB are cut.
 

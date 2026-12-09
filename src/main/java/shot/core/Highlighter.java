@@ -44,10 +44,17 @@ public final class Highlighter {
                     case BODY -> { if (l.kind != Doc.Kind.BODY) continue; }
                     case ANY -> { if (l.kind == Doc.Kind.NOTE) continue; }
                 }
-                Matcher m = p.matcher(l.text).region(from, to);
-                while (m.find()) {
-                    if (m.end() > m.start()) l.spans.add(new Doc.Span(m.start(), m.end(), rgb, r.width(), tag ? ri : -1));
+                List<Doc.Span> found = new java.util.ArrayList<>();
+                try {
+                    Matcher m = Rx.matcher(p, l.text).region(from, to);
+                    while (m.find()) {
+                        if (m.end() > m.start()) found.add(new Doc.Span(m.start(), m.end(), rgb, r.width(), tag ? ri : -1));
+                    }
+                } catch (Rx.Timeout t) {
+                    doc.warnings.add("highlight rule \"" + r.label() + "\" skipped on one line: " + t.getMessage());
+                    continue;
                 }
+                l.spans.addAll(found);
             }
         }
     }
@@ -60,12 +67,19 @@ public final class Highlighter {
             try { p = Pattern.compile(pat); } catch (PatternSyntaxException e) { continue; }
             for (Doc.Line l : doc.lines) {
                 if (l.kind == Doc.Kind.NOTE) continue;
-                Matcher m = p.matcher(l.text);
                 StringBuilder sb = null;
-                while (m.find()) {
-                    if (m.end() == m.start()) continue;
-                    if (sb == null) sb = new StringBuilder(l.text);
-                    for (int i = m.start(); i < m.end(); i++) sb.setCharAt(i, MASK_CHAR);
+                try {
+                    Matcher m = Rx.matcher(p, l.text);
+                    while (m.find()) {
+                        if (m.end() == m.start()) continue;
+                        if (sb == null) sb = new StringBuilder(l.text);
+                        for (int i = m.start(); i < m.end(); i++) sb.setCharAt(i, MASK_CHAR);
+                    }
+                } catch (Rx.Timeout t) {
+                    // fail closed: the line may hold a secret the pattern could not finish scanning, so hide all of it
+                    doc.warnings.add("mask pattern \"" + pat + "\" timed out; the whole line was masked");
+                    sb = new StringBuilder(l.text.length());
+                    sb.append(String.valueOf(MASK_CHAR).repeat(l.text.length()));
                 }
                 if (sb != null) l.text = sb.toString();
             }

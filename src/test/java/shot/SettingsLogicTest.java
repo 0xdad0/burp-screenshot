@@ -27,6 +27,7 @@ class SettingsLogicTest {
     private static String hits(Rule r, byte[] raw, boolean request) {
         Settings s = new Settings();
         s.removeHeaders = List.of();
+        s.maskEnabled = false; // masking is on by default and would hide the values the rules match
         s.prettyJson = true;
         s.rules.add(r);
         Doc d = Prep.prepare(raw, request, s, null);

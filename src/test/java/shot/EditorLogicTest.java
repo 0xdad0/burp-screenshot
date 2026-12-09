@@ -124,6 +124,7 @@ class EditorLogicTest {
     @Test
     void headerToggles() {
         Settings s = new Settings();
+        s.maskEnabled = false;
         Overrides ov = new Overrides();
         Doc base = prep(REQ, s, ov);
         int hostHdr = base.lines.stream().filter(l -> l.text.startsWith("Host")).findFirst().orElseThrow().hdr;
@@ -205,6 +206,7 @@ class EditorLogicTest {
     @Test
     void promoteSuggestions() {
         Settings s = new Settings();
+        s.maskEnabled = false;
         s.removeHeaders = List.of();
         Promote.Suggestion h = sug(s, "shop.example.com", false, true);
         assertEquals(RulePresets.headerValue("Host").regex(), h.rule().regex());
