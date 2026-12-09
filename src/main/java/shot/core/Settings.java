@@ -28,7 +28,7 @@ public final class Settings {
     public String fontFamily = "Consolas", borderColor = "#E02020";
     public boolean wrap = true, rounded = true;
     public boolean prettyJson = false, colorJson = true;
-    public boolean showLabels = false, showStatus = false;
+    public boolean showLabels = true, showStatus = false;
     public String requestLabel = "Request", responseLabel = "Response";
     // side by side: request pane share in percent (of 2*width), gap in px, same-height panes, max image width (0 = off)
     public int sideRatio = 50, sideGap = 1, maxTotalWidth = 2400;
@@ -36,7 +36,7 @@ public final class Settings {
     /** How a highlight that covers several rows (wrapped or multi-line) is drawn. */
     public Shapes.Style hlStyle = Shapes.Style.RECT;
     // output defaults (the capture dialog starts from these; the quick action uses them as they are)
-    public Mode mode = Mode.STACKED;
+    public Mode mode = Mode.SIDE;
     public Format format = Format.PNG;
     public Theme theme = Theme.LIGHT;
     public boolean clipboard = true, save = true;

@@ -27,7 +27,7 @@ Right-click a Proxy history row (multi-select up to 25), a Repeater message or a
 - **Copy as text**: Copy request, Copy response, or both, as Markdown (fenced `http` blocks) or raw. By default the text gets
   the same header removal, masking and JSON pretty-print as the image. Several rows are separated by `---`.
 
-Layouts: request only, response only, side by side, stacked. If the message was selected in an editor, the selected text
+Layouts: request only, response only, side by side (default), stacked. Panes are drawn like Burp's message editor (grey Request/Response bar with Pretty/Raw/Hex tabs, orange active tab; Burp-like light and dark colors; "Title bars" turns the bar off). If the message was selected in an editor, the selected text
 is boxed exactly (not every occurrence).
 
 ## Edit and capture window

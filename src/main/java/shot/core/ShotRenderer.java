@@ -20,12 +20,14 @@ public final class ShotRenderer {
     private ShotRenderer() {}
 
     private record Palette(int bg, int fg, int method, int url, int name, int value, int muted, int sep, int mask, int bar,
-                           int jKey, int jStr, int jNum, int jLit) {}
+                           int jKey, int jStr, int jNum, int jLit, int accent) {}
 
-    private static final Palette LIGHT = new Palette(0xFFFFFF, 0x24292F, 0x8250DF, 0x0550AE, 0x116329, 0x24292F, 0x6E7781, 0xD0D7DE,
-            0x24292F, 0xEEF1F5, 0x953800, 0x0A3069, 0x0550AE, 0x8250DF);
-    private static final Palette DARK = new Palette(0x1E1E1E, 0xD4D4D4, 0xC586C0, 0x569CD6, 0x4EC9B0, 0xCE9178, 0x808080, 0x3C3C3C,
-            0x9E9E9E, 0x2B2B2B, 0x9CDCFE, 0xCE9178, 0xB5CEA8, 0x569CD6);
+    // Burp-like: light = classic Burp editor (white, grey pane bars, orange accent), dark = Burp's Darcula-style theme.
+    // ponytail: colours are eyeballed from Burp 2024+, tweak here if a shade is off.
+    private static final Palette LIGHT = new Palette(0xFFFFFF, 0x000000, 0x0033B3, 0x000000, 0x871094, 0x000000, 0x6E6E6E, 0xC9C9C9,
+            0x303030, 0xF2F2F2, 0x871094, 0x067D17, 0x1750EB, 0x0033B3, 0xFF6633);
+    private static final Palette DARK = new Palette(0x2B2B2B, 0xBBBBBB, 0xCC7832, 0xA9B7C6, 0x9876AA, 0xA9B7C6, 0x808080, 0x515151,
+            0x9E9E9E, 0x3C3F41, 0x9876AA, 0x6A8759, 0x6897BB, 0xCC7832, 0xFF6633);
 
     /**
      * @param req raw request (may be null), res raw response (may be null)
@@ -132,16 +134,39 @@ public final class ShotRenderer {
                                 String label, String status) {
         g.setColor(new Color(pal.bar));
         g.fillRect(ox, oy, w, bh);
-        int base = oy + (bh - fm.getHeight()) / 2 + fm.getAscent();
+        g.setColor(new Color(pal.sep));
+        g.fillRect(ox, oy + bh - 1, w, 1);
+        int base = oy + (bh - fm.getHeight()) / 2 + fm.getAscent(), x = ox + pad;
+        Font bold = font.deriveFont(Font.BOLD);
         if (!label.isEmpty()) {
-            g.setFont(font.deriveFont(Font.BOLD));
+            g.setFont(bold);
             g.setColor(new Color(pal.fg));
-            g.drawString(label, ox + pad, base);
+            g.drawString(label, x, base);
+            x += g.getFontMetrics().stringWidth(label) + pad;
         }
-        if (!status.isEmpty()) {
+        int right = ox + w - pad, sw = status.isEmpty() ? 0 : fm.stringWidth(status);
+        // Burp message-editor view tabs, "Raw" active (the image is the raw message); only when they fit
+        String[] tabs = {"Pretty", "Raw", "Hex"};
+        int tw = 0, gap = pad;
+        for (String t : tabs) tw += fm.stringWidth(t) + gap;
+        if (!label.isEmpty() && x + tw - gap + (sw > 0 ? sw + pad : 0) <= right) {
+            g.setFont(font);
+            for (String t : tabs) {
+                int cw = fm.stringWidth(t);
+                boolean on = t.equals("Raw");
+                g.setColor(new Color(on ? pal.fg : pal.muted));
+                g.drawString(t, x, base);
+                if (on) {
+                    g.setColor(new Color(pal.accent));
+                    g.fillRect(x, oy + bh - 3, cw, 2);
+                }
+                x += cw + gap;
+            }
+        }
+        if (sw > 0) {
             g.setFont(font);
             g.setColor(new Color(pal.muted));
-            g.drawString(status, Math.max(ox + pad, ox + w - pad - fm.stringWidth(status)), base);
+            g.drawString(status, Math.max(ox + pad, right - sw), base);
         }
     }
 

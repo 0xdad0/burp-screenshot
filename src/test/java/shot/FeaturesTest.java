@@ -187,6 +187,7 @@ class FeaturesTest {
         assertEquals("HTTP 200 OK, 5 B", ShotRenderer.status(res, "{status}, {size}, {elapsed}", Map.of()));
 
         Settings s = new Settings();
+        s.showLabels = false;
         var ctx = Names.ctx(LocalDateTime.now(), "shop.example.com", "POST", "/api/login");
         ctx.put("elapsed", "85 ms");
         Opts o = Opts.from(s);

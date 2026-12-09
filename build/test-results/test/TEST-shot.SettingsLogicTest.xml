@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="shot.SettingsLogicTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-11-02T09:45:51.855Z" hostname="HCON-PC136" time="0.128">
+<testsuite name="shot.SettingsLogicTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-09T08:41:51.283Z" hostname="HCON-PC136" time="0.069">
   <properties/>
-  <testcase name="testerClassification()" classname="shot.SettingsLogicTest" time="0.01"/>
-  <testcase name="sideBySideRenderAndSamples()" classname="shot.SettingsLogicTest" time="0.072"/>
-  <testcase name="escapingAndLiteralRules()" classname="shot.SettingsLogicTest" time="0.02"/>
+  <testcase name="testerClassification()" classname="shot.SettingsLogicTest" time="0.008"/>
+  <testcase name="sideBySideRenderAndSamples()" classname="shot.SettingsLogicTest" time="0.026"/>
+  <testcase name="escapingAndLiteralRules()" classname="shot.SettingsLogicTest" time="0.009"/>
   <testcase name="planAndFallback()" classname="shot.SettingsLogicTest" time="0.009"/>
-  <testcase name="presetRegexBuilders()" classname="shot.SettingsLogicTest" time="0.009"/>
+  <testcase name="presetRegexBuilders()" classname="shot.SettingsLogicTest" time="0.01"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>
