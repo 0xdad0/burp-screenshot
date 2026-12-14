@@ -141,6 +141,7 @@ class SettingsLogicTest {
     @Test
     void sideBySideRenderAndSamples() throws Exception {
         Settings s = new Settings();
+        s.scale = 1;
         s.width = 640; s.sideRatio = 40; s.sideGap = 24; s.showLabels = true; s.showStatus = true; s.prettyJson = true;
         s.rules.add(RulePresets.headerValue("Server"));
         s.rules.add(RulePresets.jsonField("role"));

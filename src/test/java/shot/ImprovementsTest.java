@@ -122,6 +122,7 @@ class ImprovementsTest {
     void scaleMultipliesPixelsAndCalloutLegendAddsAStrip() {
         byte[] req = b("GET /a HTTP/1.1\r\nHost: shop.example.com\r\nX-Id: 42\r\n\r\n");
         Settings s = new Settings();
+        s.scale = 1;
         s.rules = List.of(RulePresets.headerValue("X-Id"), RulePresets.urlPath());
         Opts o = Opts.from(s);
         o.mode = Settings.Mode.REQUEST;

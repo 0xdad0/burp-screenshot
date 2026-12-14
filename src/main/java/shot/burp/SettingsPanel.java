@@ -40,7 +40,7 @@ final class SettingsPanel extends JPanel {
     private final JCheckBox wrap = new JCheckBox("Wrap long lines (off: truncate with ...)");
     private final JCheckBox prettyJson = new JCheckBox("Pretty-print JSON, XML and HTML bodies"), colorJson = new JCheckBox("Color JSON tokens"),
             showLabels = new JCheckBox("Title bars"), showStatus = new JCheckBox("Status line on the response bar (HTTP 200 OK, 1.2 KB, 85 ms)");
-    private final JSpinner scale = spin(1, 1, 3);
+    private final JSpinner scale = spin(2, 1, Settings.MAX_SCALE);
     private final JCheckBox callouts = new JCheckBox("Numbered badges on highlights"), calloutLegend = new JCheckBox("Legend strip under the image (rule or selection text per badge)");
     private final JTextField quickWidths = new JTextField(20), reqLabel = new JTextField(10), resLabel = new JTextField(10);
     // side by side
@@ -142,7 +142,7 @@ final class SettingsPanel extends JPanel {
         JPanel img = section("Image");
         row(img, "Width (px per message)", width); row(img, "Quick widths (px, comma-separated)", quickWidths); row(img, "Font", font); row(img, "Font size", fontSize); row(img, "Padding (px)", padding);
         row(img, "", wrap); row(img, "Max body lines (0 = all)", maxBody);
-        row(img, "Image scale (x pixels, crisp in documents)", scale);
+        row(img, "Image scale (x pixels, 96 x scale dpi; 2 = sharp in Word/PDF)", scale);
         row(img, "", callouts); row(img, "", calloutLegend);
         row(img, "", prettyJson); row(img, "", colorJson);
         JPanel labels = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));

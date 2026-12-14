@@ -18,13 +18,23 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * "Edit and capture" window for one message: request/response panes showing exactly what will be rendered, manual
- * highlights (independent of the rules), per-capture header toggles, mask / pretty / rules switches, live preview of the
- * real renderer output, promote-to-rule and output buttons. All state is per capture and not persisted (except rules
+ * "Screenshot mode" window for one message (laid out like the Caido one): output buttons on top, a settings sidebar
+ * (template, headers to hide, layout, width, metadata, highlights, redactions), URL bar, request/response panes with line numbers
+ * showing exactly what will be rendered, and an optional live preview of the real renderer output. All state is per capture and not persisted (except rules
  * added through "Save as rule...").
  */
 final class EditorWindow extends JDialog {
     private static final Color ERR = new Color(0xE5484D), OK = new Color(0x2E9E5B);
+
+    private static final int GAP = 8;
+    private static final Color ACCENT = new Color(0xE8A23A), DANGER = new Color(0xD9363E), ON_ACCENT = new Color(0x1E1E1E);
+
+    private enum Scope {
+        BOTH("Both"), REQUEST("Request"), RESPONSE("Response");
+        private final String label;
+        Scope(String l) { label = l; }
+        @Override public String toString() { return label; }
+    }
 
     private final String profile;
     private final Settings s;
@@ -39,45 +49,62 @@ final class EditorWindow extends JDialog {
     private Sel pendingSel;
 
     private final JTextPane[] panes = new JTextPane[2];
-    private final JPanel paneArea = new JPanel(new BorderLayout());
-    private final JComboBox<Settings.Mode> mode = new JComboBox<>(Settings.Mode.values());
-    private final JCheckBox rulesCb = new JCheckBox("Also apply profile rules", true), maskCb = new JCheckBox("Mask"),
-            prettyCb = new JCheckBox("Pretty-print JSON/XML/HTML"), wordCb = new JCheckBox("Double-click highlights word");
+    private final JScrollPane[] scrolls = new JScrollPane[2];
+    private final Gutter[] gutters = new Gutter[2];
+    private final JPanel paneArea = new JPanel(new BorderLayout()), center = new JPanel(new BorderLayout());
+    private final Segmented<Settings.Mode> modeSeg;
+    private record Scale(int k) { @Override public String toString() { return k + "x"; } }
+
+    private final Segmented<Scale> scaleSeg;
+    private final Segmented<Scope> hdrScope = new Segmented<>(List.of(Scope.values()), 3, Scope.BOTH);
+    private final JTextArea hdrArea = new JTextArea(5, 20);
+    /** Header removal text per side (0 request, 1 response); starts as the profile list. */
+    private final String[] hdr = new String[2];
+    private boolean loadingHdr;
+    private final Switch rulesSw = new Switch(true), maskSw = new Switch(false), prettySw = new Switch(false), wordSw = new Switch(false),
+            tsSw = new Switch(false), infoSw = new Switch(false);
     private final JComboBox<Shapes.Style> styleBox = new JComboBox<>(Shapes.Style.values());
     private int rgb = -1;
     private final JButton colorBtn = new JButton("Color: default");
     private final JSpinner widthSp;
     private final JSpinner imgW; // image width per message for THIS capture
     private final JLabel totalHint = new JLabel();
-    private final DefaultListModel<Manual> listModel = new DefaultListModel<>();
-    private final JList<Manual> list = new JList<>(listModel);
+    private final DefaultListModel<Manual> listModel = new DefaultListModel<>(), redModel = new DefaultListModel<>();
+    private final JList<Manual> list = new JList<>(listModel), redList = new JList<>(redModel);
+    private final JLabel noHl = muted("No highlights configured"), noRed = muted("No redactions configured");
     private final JButton undoBtn = new JButton("Undo"), redoBtn = new JButton("Redo");
+    private final JToggleButton previewBtn = new JToggleButton("Preview");
+    private final JPanel preview = new JPanel(new BorderLayout());
     private final ImagePanel image = new ImagePanel();
-    private final JLabel status = new JLabel(" ");
-    private final javax.swing.Timer debounce = new javax.swing.Timer(250, e -> renderImage());
+    private final JLabel status = new JLabel(" "), metrics = new JLabel(" ");
+    private final javax.swing.Timer debounce = new javax.swing.Timer(250, e -> renderImage()),
+            docDebounce = new javax.swing.Timer(300, e -> refreshDocs());
     private boolean updating;
 
     EditorWindow(Frame owner, String profile, Settings s, byte[] req, byte[] res, Map<String, String> ctx, Opts initial, Sel sel,
                  Runnable persist, Consumer<String> log) {
-        super(owner, "Burp Screenshot: edit highlights  " + ctx.getOrDefault("method", "") + " " + ctx.getOrDefault("path", ""), false);
+        super(owner, "Screenshot Mode  " + ctx.getOrDefault("method", "") + " " + ctx.getOrDefault("path", ""), false);
         this.profile = profile; this.s = s; this.req = req; this.res = res; this.ctx = ctx; this.persist = persist; this.log = log;
         this.pendingSel = sel;
         ov.wantMaps = true;
         widthSp = new JSpinner(new SpinnerNumberModel(s.borderWidth, 1, 20, 1));
         imgW = new JSpinner(new SpinnerNumberModel(initial.width != null ? initial.width : s.width, Settings.MIN_WIDTH, Settings.MAX_WIDTH, 50));
-        mode.setSelectedItem(initial.mode);
+        modeSeg = new Segmented<>(List.of(Settings.Mode.SIDE, Settings.Mode.STACKED, Settings.Mode.REQUEST, Settings.Mode.RESPONSE), 2, initial.mode);
+        int k0 = Math.min(Settings.MAX_SCALE, Math.max(1, initial.scale != null ? initial.scale : s.scale));
+        List<Scale> scales = new ArrayList<>();
+        for (int k = 1; k <= Settings.MAX_SCALE; k++) scales.add(new Scale(k));
+        scaleSeg = new Segmented<>(scales, scales.size(), new Scale(k0));
         styleBox.setSelectedItem(initial.style != null ? initial.style : s.hlStyle);
-        maskCb.setSelected(s.maskEnabled);
-        prettyCb.setSelected(s.prettyJson);
+        maskSw.setSelected(s.maskEnabled);
+        prettySw.setSelected(s.prettyJson);
+        infoSw.setSelected(s.showStatus);
+        hdr[0] = hdr[1] = profileHeaders();
+        hdrArea.setText(hdr[0]);
 
         Font font = ShotRenderer.font(s.fontFamily, s.fontSize);
         for (int i = 0; i < 2; i++) {
-            panes[i] = new JTextPane() { // no wrapping: long lines scroll, one row per displayed line
-                @Override public boolean getScrollableTracksViewportWidth() {
-                    return getParent() == null || getUI().getPreferredSize(this).width <= getParent().getWidth();
-                }
-            };
-            panes[i].setEditorKit(new NoWrapKit());
+            panes[i] = new JTextPane(); // long lines wrap at any character, like Caido
+            panes[i].setEditorKit(new WrapKit());
             panes[i].setEditable(false);
             panes[i].setFont(font);
             panes[i].setCaret(new DefaultCaret() { { setBlinkRate(0); } @Override public void setSelectionVisible(boolean v) { super.setSelectionVisible(true); } });
@@ -86,90 +113,155 @@ final class EditorWindow extends JDialog {
                 @Override public void mousePressed(MouseEvent e) { popup(e, side); }
                 @Override public void mouseReleased(MouseEvent e) { popup(e, side); }
                 @Override public void mouseClicked(MouseEvent e) {
-                    if (e.getClickCount() == 2 && wordCb.isSelected() && !e.isPopupTrigger()) SwingUtilities.invokeLater(() -> highlightSelection(side));
+                    if (e.getClickCount() == 2 && wordSw.isSelected() && !e.isPopupTrigger()) SwingUtilities.invokeLater(() -> highlightSelection(side));
                     else if (e.getClickCount() == 1 && !e.isPopupTrigger() && panes[side].getSelectionStart() == panes[side].getSelectionEnd()) pickManual(side, e);
                 }
             });
+            scrolls[i] = new JScrollPane(panes[i]);
+            scrolls[i].setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, sep()));
+            scrolls[i].setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+            gutters[i] = new Gutter(i);
+            scrolls[i].setRowHeaderView(gutters[i]);
         }
 
-        // ---- toolbar
-        JPanel t1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
-        t1.add(new JLabel("Layout")); t1.add(mode); t1.add(new JLabel("Multi-line highlights")); t1.add(styleBox); t1.add(rulesCb); t1.add(maskCb); t1.add(prettyCb);
+        // ---- top bar: title, the two output actions, preview toggle
+        JLabel title = new JLabel("Screenshot Mode");
+        title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D() + 5f));
+        JButton save = new JButton("Save Screenshot"), copy = new JButton("Copy To Clipboard"), close = new JButton("Close");
+        save.setBackground(DANGER);
+        save.setForeground(Color.WHITE);
+        save.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
+        copy.setContentAreaFilled(false);
+        copy.setForeground(orElse(UIManager.getColor("Label.foreground"), Color.BLACK));
+        copy.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(DANGER), BorderFactory.createEmptyBorder(7, 15, 7, 15)));
+        save.addActionListener(e -> deliver(true, false));
+        copy.addActionListener(e -> deliver(false, true));
+        close.addActionListener(e -> dispose());
+        previewBtn.setToolTipText("Show the rendered image (the real renderer) under the panes");
+        previewBtn.addActionListener(e -> layoutCenter());
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 8)), right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 8));
+        left.add(title); left.add(save); left.add(copy);
+        right.add(previewBtn); right.add(close);
+        JPanel topBar = new JPanel(new BorderLayout());
+        topBar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, sep()));
+        topBar.add(left, BorderLayout.WEST);
+        topBar.add(right, BorderLayout.EAST);
+
+        // ---- sidebar: sections separated by a rule, rows GAP apart, equal-width button groups
+        Col sb = new Col();
+        sb.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+        // Template = the active profile
+        sb.section("Template");
+        JLabel prof = new JLabel(profile);
+        prof.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(sep()), BorderFactory.createEmptyBorder(6, 10, 6, 10)));
+        JButton reset = new JButton("↻"), update = new JButton("Update");
+        reset.setToolTipText("Back to the template: width, quality, layout, headers, masking, pretty-print and response info (highlights are kept)");
+        update.setToolTipText("Save width, quality, layout, multi-line style, headers, masking, pretty-print and response info into profile " + profile);
+        reset.setBackground(ACCENT); reset.setForeground(ON_ACCENT);
+        update.setBackground(DANGER); update.setForeground(Color.WHITE);
+        reset.addActionListener(e -> resetToTemplate());
+        update.addActionListener(e -> updateTemplate());
+        sb.add(border(prof, group(6, reset, update)), GAP);
+
+        // Headers to hide
+        sb.section("Headers to Hide");
+        sb.add(muted("One header per line. Prefix with ! to always show"), 0);
+        sb.add(hdrScope, GAP);
+        hdrArea.setFont(font.deriveFont(12f));
+        hdrArea.setMargin(new Insets(6, 8, 6, 8));
+        JScrollPane hs = new JScrollPane(hdrArea);
+        hs.setPreferredSize(new Dimension(10, 132));
+        sb.add(hs, GAP);
         JButton resetHdr = new JButton("Reset header toggles");
+        resetHdr.setToolTipText("Undo the per-line Remove/Restore choices made through the right-click menu");
         resetHdr.addActionListener(e -> { ov.resetHeaders(); refreshDocs(); });
-        t1.add(resetHdr);
-        JButton wReset = new JButton("Reset"), wSave = new JButton("Save width in profile");
-        wReset.setToolTipText("Back to the profile width");
-        wReset.addActionListener(e -> imgW.setValue(s.width));
-        wSave.addActionListener(e -> {
-            s.width = (Integer) imgW.getValue();
-            persist.run();
-            setStatus("Width " + s.width + " px saved in profile " + profile + ".", false);
-        });
-        imgW.addChangeListener(e -> { updateHint(); scheduleImage(); });
-        JPanel t3 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
-        t3.add(new JLabel("Image width (px per message)")); t3.add(imgW); t3.add(totalHint); t3.add(wReset); t3.add(wSave);
-        JButton color = colorBtn, defColor = new JButton("Default");
-        color.addActionListener(e -> {
+        sb.add(resetHdr, GAP);
+
+        // Layout, width, quality
+        sb.section("Layout");
+        sb.add(modeSeg, GAP);
+        sb.section("Content Width");
+        sb.add(labeled("Width", imgW, false, "px per message"), GAP);
+        sb.section("Image Quality");
+        sb.add(scaleSeg, GAP);
+        sb.add(totalHint, 6);
+
+        // Metadata
+        sb.section("Metadata");
+        sb.add(toggleRow("Show Timestamp", tsSw, "Capture time in the bottom caption of the image"), GAP);
+        sb.add(toggleRow("Show Response Info", infoSw, "HTTP status, size and time on the response bar"), GAP);
+        sb.add(toggleRow("Pretty-print JSON/XML/HTML", prettySw, null), GAP);
+
+        // Highlights
+        sb.section("Highlights");
+        JButton addHl = plus("Highlight the selected text (Ctrl+H)");
+        addHl.addActionListener(e -> highlightSelection(activePane()));
+        sb.add(hrow(GAP, new JLabel("Select text in a pane, then press +"), addHl), 0);
+        JButton defColor = new JButton("Default");
+        colorBtn.addActionListener(e -> {
             Color c = JColorChooser.showDialog(this, "Highlight color", new Color(rgb >= 0 ? rgb : shot.core.Highlighter.parseColor(s.borderColor, 0xE02020)));
             if (c != null) { rgb = c.getRGB() & 0xFFFFFF; updateColorBtn(); }
         });
         defColor.addActionListener(e -> { rgb = -1; updateColorBtn(); });
-        JButton hl = new JButton("Highlight selection (Ctrl+H)");
-        hl.addActionListener(e -> highlightSelection(activePane()));
-        JButton maskSel = new JButton("Mask selection"), collapse = new JButton("Collapse lines");
-        maskSel.setToolTipText("Replace the selected text with a solid bar in this capture only (precise redaction, no rule needed)");
-        collapse.setToolTipText("Replace the lines of the selection with [... N lines omitted ...] in this capture only");
-        maskSel.addActionListener(e -> markSelection(activePane(), Manual.MASK, "mask"));
-        collapse.addActionListener(e -> markSelection(activePane(), Manual.COLLAPSE, "collapse"));
+        sb.add(grid(GAP, colorBtn, defColor), GAP);
+        sb.add(labeled("Border", widthSp, false, null), GAP);
+        sb.add(labeled("Multi-line", styleBox, true, null), GAP);
+        sb.add(toggleRow("Apply profile rules", rulesSw, "Off renders only your manual highlights"), GAP);
+        sb.add(toggleRow("Double-click highlights word", wordSw, null), GAP);
         undoBtn.addActionListener(e -> { if (mm.undo()) refreshDocs(); });
         redoBtn.addActionListener(e -> { if (mm.redo()) refreshDocs(); });
-        JPanel t2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
-        t2.add(new JLabel("New highlights:")); t2.add(color); t2.add(defColor); t2.add(new JLabel("Border")); t2.add(widthSp);
-        t2.add(hl); t2.add(wordCb); t2.add(maskSel); t2.add(collapse); t2.add(undoBtn); t2.add(redoBtn);
-        JPanel north = new JPanel(new GridLayout(3, 1));
-        north.add(t1);
-        north.add(t3);
-        north.add(t2);
-        for (JCheckBox cb : new JCheckBox[]{rulesCb, maskCb, prettyCb}) cb.addActionListener(e -> optionsChanged());
-        mode.addActionListener(e -> { arrange(); updateHint(); scheduleImage(); });
-        styleBox.addActionListener(e -> { paintHighlights(0); paintHighlights(1); scheduleImage(); });
-        updateColorBtn();
+        sb.add(grid(GAP, undoBtn, redoBtn), GAP);
+        styleList(list);
+        sb.add(noHl, 12);
+        sb.add(list, 12);
+        JButton rm = new JButton("Remove"), clr = new JButton("Clear"), promote = new JButton("Save as rule...");
+        rm.addActionListener(e -> removeSelected(list));
+        clr.addActionListener(e -> clearAll(listModel));
+        promote.addActionListener(e -> saveAsRule());
+        sb.add(grid(GAP, rm, clr), GAP);
+        sb.add(promote, GAP);
 
-        // ---- side panel: manual highlights
-        list.setCellRenderer(new DefaultListCellRenderer() {
-            @Override public Component getListCellRendererComponent(JList<?> l, Object v, int i, boolean sel, boolean foc) {
-                JLabel c = (JLabel) super.getListCellRendererComponent(l, v, i, sel, foc);
-                Manual m = (Manual) v;
-                String flat = m.text().replace("\n", " / ");
-                String t = m.isMask() ? "(masked)" : flat.length() > 28 ? flat.substring(0, 25) + "..." : flat; // never echo masked text
-                String where = m.hidden() ? "-" : m.multiLine() ? (m.line0() + 1) + "-" + (m.line1() + 1) : String.valueOf(m.line0() + 1);
-                c.setText((m.request() ? "Req" : "Res") + "  line" + (m.multiLine() ? "s " : " ") + where + "  \"" + t + "\"  "
-                        + (m.isMask() ? "MASK" : m.isCollapse() ? "COLLAPSE" : m.rgb() < 0 ? "default" : String.format("#%06X", m.rgb()))
-                        + (m.isMask() || m.isCollapse() ? "" : "  w" + m.width()) + (m.hidden() ? "  (hidden)" : ""));
-                if (m.hidden() && !sel) c.setForeground(UIManager.getColor("Label.disabledForeground"));
-                return c;
-            }
-        });
-        list.addListSelectionListener(e -> { if (!updating) { paintHighlights(0); paintHighlights(1); } });
-        JButton rm = new JButton("Remove"), clr = new JButton("Clear all");
-        rm.addActionListener(e -> {
-            List<Integer> ids = new ArrayList<>();
-            for (Manual m : list.getSelectedValuesList()) ids.add(m.id());
-            mm.remove(ids);
-            refreshDocs();
-        });
-        clr.addActionListener(e -> { mm.clear(); refreshDocs(); });
-        JPanel lb = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
-        lb.add(rm); lb.add(clr);
-        JPanel side = new JPanel(new BorderLayout());
-        side.setBorder(BorderFactory.createTitledBorder("Manual highlights (this capture only)"));
-        JScrollPane lsp = new JScrollPane(list);
-        lsp.setPreferredSize(new Dimension(300, 200));
-        side.add(lsp, BorderLayout.CENTER);
-        side.add(lb, BorderLayout.SOUTH);
+        // Redactions
+        sb.section("Redactions");
+        JButton addRed = plus("Replace the selected text with a solid bar, this capture only");
+        addRed.addActionListener(e -> markSelection(activePane(), Manual.MASK, "mask"));
+        sb.add(hrow(GAP, new JLabel("Select text in a pane, then press +"), addRed), 0);
+        JButton collapse = new JButton("Collapse lines of selection");
+        collapse.setToolTipText("Replace the lines of the selection with [... N lines omitted ...] in this capture only");
+        collapse.addActionListener(e -> markSelection(activePane(), Manual.COLLAPSE, "collapse"));
+        sb.add(collapse, GAP);
+        sb.add(toggleRow("Apply profile masking", maskSw, "The masking regexes of the profile (Settings > Highlight)"), GAP);
+        styleList(redList);
+        sb.add(noRed, 12);
+        sb.add(redList, 12);
+        JButton rm2 = new JButton("Remove"), clr2 = new JButton("Clear");
+        rm2.addActionListener(e -> removeSelected(redList));
+        clr2.addActionListener(e -> clearAll(redModel));
+        sb.add(grid(GAP, rm2, clr2), GAP);
 
-        // ---- preview
+        // Copy as text
+        sb.section("Copy as Text");
+        JButton txReq = new JButton("Request"), txRes = new JButton("Response"), txBoth = new JButton("Both");
+        txReq.addActionListener(e -> copyText(TextCopy.Which.REQUEST));
+        txRes.addActionListener(e -> copyText(TextCopy.Which.RESPONSE));
+        txBoth.addActionListener(e -> copyText(TextCopy.Which.BOTH));
+        sb.add(grid(GAP, txReq, txRes, txBoth), GAP);
+        sb.fill();
+        padButtons(sb);
+        JScrollPane side = new JScrollPane(sb, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        side.setBorder(BorderFactory.createEmptyBorder());
+        side.getVerticalScrollBar().setUnitIncrement(16);
+        side.setMinimumSize(new Dimension(300, 100));
+
+        // ---- right side: URL bar, panes (and optional preview), footer
+        JTextField url = new JTextField(ctx.getOrDefault("url", ctx.getOrDefault("host", "") + ctx.getOrDefault("path", "")));
+        url.setEditable(false);
+        url.setFont(font);
+        JPanel urlRow = new JPanel(new BorderLayout(8, 0));
+        urlRow.setBorder(BorderFactory.createEmptyBorder(8, 12, 8, 12));
+        urlRow.add(new JLabel("URL"), BorderLayout.WEST);
+        urlRow.add(url, BorderLayout.CENTER);
+
         JComboBox<String> zoom = new JComboBox<>(new String[]{"Fit width", "100%", "50%"});
         zoom.addActionListener(e -> {
             image.zoom = zoom.getSelectedIndex() == 0 ? 0 : zoom.getSelectedIndex() == 1 ? 1.0 : 0.5;
@@ -178,39 +270,47 @@ final class EditorWindow extends JDialog {
         });
         JPanel zp = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
         zp.add(new JLabel("Live preview (the real renderer)   Zoom")); zp.add(zoom);
-        JPanel preview = new JPanel(new BorderLayout());
         preview.add(zp, BorderLayout.NORTH);
         JScrollPane is = new JScrollPane(image);
         is.setPreferredSize(new Dimension(300, 280));
         preview.add(is, BorderLayout.CENTER);
 
-        JSplitPane top = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, paneArea, side);
-        top.setResizeWeight(0.8);
-        JSplitPane main = new JSplitPane(JSplitPane.VERTICAL_SPLIT, top, preview);
-        main.setResizeWeight(0.6);
-
-        // ---- bottom buttons
-        JButton promote = new JButton("Save as rule..."), save = new JButton("Save image"), copy = new JButton("Copy image"),
-                cancel = new JButton("Close"), txReq = new JButton("Copy request text"), txRes = new JButton("Copy response text"),
-                txBoth = new JButton("Copy both as text");
-        promote.addActionListener(e -> saveAsRule());
-        save.addActionListener(e -> deliver(true, false));
-        copy.addActionListener(e -> deliver(false, true));
-        txReq.addActionListener(e -> copyText(TextCopy.Which.REQUEST));
-        txRes.addActionListener(e -> copyText(TextCopy.Which.RESPONSE));
-        txBoth.addActionListener(e -> copyText(TextCopy.Which.BOTH));
-        cancel.addActionListener(e -> dispose());
-        JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
-        btns.add(promote); btns.add(txReq); btns.add(txRes); btns.add(txBoth); btns.add(save); btns.add(copy); btns.add(cancel);
-        JPanel south = new JPanel(new BorderLayout());
         status.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
-        south.add(status, BorderLayout.CENTER);
-        south.add(btns, BorderLayout.EAST);
+        metrics.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 12));
+        metrics.setForeground(UIManager.getColor("Label.disabledForeground"));
+        metrics.setText(metricsText());
+        JPanel footer = new JPanel(new BorderLayout());
+        footer.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, sep()), BorderFactory.createEmptyBorder(4, 0, 4, 0)));
+        footer.add(status, BorderLayout.CENTER);
+        footer.add(metrics, BorderLayout.EAST);
+
+        JPanel rightSide = new JPanel(new BorderLayout());
+        rightSide.add(urlRow, BorderLayout.NORTH);
+        rightSide.add(center, BorderLayout.CENTER);
+        rightSide.add(footer, BorderLayout.SOUTH);
+        JSplitPane body = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, side, rightSide);
+        body.setDividerLocation(350);
+        body.setResizeWeight(0);
 
         setLayout(new BorderLayout());
-        add(north, BorderLayout.NORTH);
-        add(main, BorderLayout.CENTER);
-        add(south, BorderLayout.SOUTH);
+        add(topBar, BorderLayout.NORTH);
+        add(body, BorderLayout.CENTER);
+
+        // ---- wiring
+        for (Switch sw : new Switch[]{rulesSw, maskSw, prettySw, tsSw, infoSw}) sw.addActionListener(e -> optionsChanged());
+        modeSeg.onChange(() -> { arrange(); updateHint(); scheduleImage(); });
+        scaleSeg.onChange(() -> { updateHint(); scheduleImage(); });
+        hdrScope.onChange(this::loadHdrArea);
+        hdrArea.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { hdrEdited(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { hdrEdited(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { hdrEdited(); }
+        });
+        imgW.addChangeListener(e -> { updateHint(); scheduleImage(); });
+        styleBox.addActionListener(e -> { paintHighlights(0); paintHighlights(1); scheduleImage(); });
+        wireList(list, redList);
+        wireList(redList, list);
+        updateColorBtn();
 
         // JTextPane binds Ctrl+H to delete-previous-char (a no-op beep when read-only) in its own WHEN_FOCUSED map, which wins
         // over a root pane WHEN_IN_FOCUSED_WINDOW binding, so the shortcut must be installed on the panes themselves.
@@ -228,19 +328,298 @@ final class EditorWindow extends JDialog {
         getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(ctrlH, "hl");
         getRootPane().getActionMap().put("hl", ctrlHAction);
         debounce.setRepeats(false);
+        docDebounce.setRepeats(false);
         arrange();
+        layoutCenter();
         refreshDocs();
-        setSize(1250, 860);
+        setSize(1380, 880);
         setLocationRelativeTo(owner);
+    }
+
+    // ---------- small UI pieces
+
+    private static Color sep() {
+        Color c = UIManager.getColor("Separator.foreground");
+        return c != null ? c : Color.GRAY;
+    }
+
+    private static JLabel muted(String t) {
+        JLabel l = new JLabel(t);
+        Color c = UIManager.getColor("Label.disabledForeground");
+        l.setForeground(c != null ? c : Color.GRAY);
+        return l;
+    }
+
+    private static JLabel heading(String t) {
+        JLabel l = new JLabel(t);
+        l.setFont(l.getFont().deriveFont(Font.BOLD, l.getFont().getSize2D() + 1f));
+        return l;
+    }
+
+    private static JButton plus(String tip) {
+        JButton b = new JButton("+");
+        b.setToolTipText(tip);
+        b.setFont(b.getFont().deriveFont(Font.BOLD, 16f));
+        b.setBackground(ACCENT);
+        b.setForeground(ON_ACCENT);
+        b.setFocusPainted(false);
+        b.setMargin(new Insets(0, 0, 0, 0));
+        Dimension d = new Dimension(40, 30);
+        b.setPreferredSize(d);
+        b.setMinimumSize(d);
+        b.setMaximumSize(d); // BoxLayout would otherwise shrink it to the text size
+        b.getAccessibleContext().setAccessibleName(tip);
+        return b;
+    }
+
+    /** Equal-width columns, gap px apart. */
+    private static JPanel grid(int gap, JComponent... cs) {
+        JPanel p = new JPanel(new GridLayout(1, cs.length, gap, 0));
+        for (JComponent c : cs) p.add(c);
+        return p;
+    }
+
+    /** Left component stretches, right ones keep their size (gap px apart). */
+    private static JPanel hrow(int gap, JComponent first, JComponent... rest) {
+        JPanel p = new JPanel(new BorderLayout(gap, 0));
+        p.add(first, BorderLayout.CENTER);
+        p.add(group(gap, rest), BorderLayout.EAST);
+        return p;
+    }
+
+    /** Components side by side at their own size, gap px apart. */
+    private static JPanel group(int gap, JComponent... cs) {
+        JPanel r = new JPanel();
+        r.setLayout(new BoxLayout(r, BoxLayout.X_AXIS));
+        for (int i = 0; i < cs.length; i++) {
+            if (i > 0) r.add(javax.swing.Box.createHorizontalStrut(gap));
+            r.add(cs[i]);
+        }
+        return r;
+    }
+
+    private static JPanel border(JComponent left, JPanel right) {
+        JPanel p = new JPanel(new BorderLayout(8, 0));
+        p.add(left, BorderLayout.CENTER);
+        p.add(right, BorderLayout.EAST);
+        return p;
+    }
+
+    /** "Label  [component]" with a fixed label column; optional trailing text. */
+    private static JPanel labeled(String label, JComponent c, boolean stretch, String after) {
+        JPanel p = new JPanel(new BorderLayout(10, 0));
+        JLabel l = new JLabel(label);
+        l.setPreferredSize(new Dimension(80, 24));
+        p.add(l, BorderLayout.WEST);
+        if (stretch) p.add(c, BorderLayout.CENTER);
+        else {
+            JPanel w = new JPanel(new BorderLayout(8, 0));
+            w.add(c, BorderLayout.WEST);
+            if (after != null) w.add(new JLabel(after), BorderLayout.CENTER);
+            p.add(w, BorderLayout.CENTER);
+        }
+        return p;
+    }
+
+    /** Same inner padding on every text button of the sidebar (the "+" keeps its own). */
+    private static void padButtons(Container c) {
+        for (Component k : c.getComponents()) {
+            if (k instanceof AbstractButton b && !(k instanceof JCheckBox) && !"+".equals(b.getText())) b.setMargin(new Insets(5, 12, 5, 12));
+            if (k instanceof Container cc) padButtons(cc);
+        }
+    }
+
+    private static JPanel toggleRow(String label, Switch sw, String tip) {
+        JPanel p = new JPanel(new BorderLayout(8, 0));
+        JLabel l = new JLabel(label);
+        p.add(l, BorderLayout.WEST);
+        p.add(sw, BorderLayout.EAST);
+        sw.getAccessibleContext().setAccessibleName(label);
+        if (tip != null) { l.setToolTipText(tip); sw.setToolTipText(tip); }
+        return p;
+    }
+
+    private void styleList(JList<Manual> l) {
+        l.setBorder(BorderFactory.createLineBorder(sep()));
+        l.setCellRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> jl, Object v, int i, boolean sel, boolean foc) {
+                JLabel c = (JLabel) super.getListCellRendererComponent(jl, v, i, sel, foc);
+                Manual m = (Manual) v;
+                String flat = m.text().replace("\n", " / ");
+                String t = m.isMask() ? "(masked)" : flat.length() > 28 ? flat.substring(0, 25) + "..." : flat; // never echo masked text
+                String where = m.hidden() ? "-" : m.multiLine() ? (m.line0() + 1) + "-" + (m.line1() + 1) : String.valueOf(m.line0() + 1);
+                c.setText((m.request() ? "Req" : "Res") + "  line" + (m.multiLine() ? "s " : " ") + where + "  \"" + t + "\"  "
+                        + (m.isMask() ? "MASK" : m.isCollapse() ? "COLLAPSE" : m.rgb() < 0 ? "default" : String.format("#%06X", m.rgb()))
+                        + (m.isMask() || m.isCollapse() ? "" : "  w" + m.width()) + (m.hidden() ? "  (hidden)" : ""));
+                c.setToolTipText(c.getText());
+                if (m.hidden() && !sel) c.setForeground(UIManager.getColor("Label.disabledForeground"));
+                return c;
+            }
+        });
+    }
+
+    /** Selecting in one list clears the other, then repaints the pane highlights (the selected one is drawn dashed). */
+    private void wireList(JList<Manual> me, JList<Manual> other) {
+        me.addListSelectionListener(e -> {
+            if (updating) return;
+            if (!me.isSelectionEmpty()) { updating = true; other.clearSelection(); updating = false; }
+            paintHighlights(0);
+            paintHighlights(1);
+        });
+    }
+
+    /** Vertical stack of sidebar rows (full width, natural height) that follows the viewport width. */
+    private static final class Col extends JPanel implements Scrollable {
+        private int row;
+        Col() { super(new GridBagLayout()); }
+
+        /** Rule (except above the first section) and a bold heading. */
+        void section(String title) {
+            if (row > 0) {
+                JSeparator sep = new JSeparator();
+                add(sep, 18);
+                add(heading(title), 14);
+            } else add(heading(title), 0);
+        }
+
+        void add(JComponent c, int topGap) {
+            GridBagConstraints g = new GridBagConstraints();
+            g.gridx = 0; g.gridy = row++; g.weightx = 1; g.fill = GridBagConstraints.HORIZONTAL; g.anchor = GridBagConstraints.NORTHWEST;
+            g.insets = new Insets(topGap, 0, 0, 0);
+            super.add(c, g);
+        }
+
+        void fill() {
+            GridBagConstraints g = new GridBagConstraints();
+            g.gridx = 0; g.gridy = row++; g.weighty = 1;
+            super.add(new JPanel(), g);
+        }
+
+        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        @Override public int getScrollableUnitIncrement(Rectangle r, int o, int d) { return 16; }
+        @Override public int getScrollableBlockIncrement(Rectangle r, int o, int d) { return 120; }
+        @Override public boolean getScrollableTracksViewportWidth() { return true; }
+        @Override public boolean getScrollableTracksViewportHeight() { return false; }
+    }
+
+    /** Row of exclusive toggle buttons; the selected one is filled with the accent colour. */
+    private static final class Segmented<T> extends JPanel {
+        private final List<T> vals;
+        private final List<JToggleButton> btns = new ArrayList<>();
+        private T cur;
+        private Runnable change = () -> { };
+
+        Segmented(List<T> vals, int cols, T initial) {
+            super(new GridLayout(0, cols, 3, 3));
+            this.vals = vals;
+            ButtonGroup g = new ButtonGroup();
+            for (T v : vals) {
+                JToggleButton b = new JToggleButton(String.valueOf(v)) { // own background: the selected colour must not depend on the L&F
+                    @Override protected void paintComponent(Graphics g) {
+                        Graphics2D g2 = (Graphics2D) g.create();
+                        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                        Color base = orElse(UIManager.getColor("Button.background"), Color.LIGHT_GRAY);
+                        g2.setColor(isSelected() ? ACCENT : isRolloverEnabled() && getModel().isRollover() ? base.brighter() : base);
+                        g2.fillRoundRect(0, 0, getWidth(), getHeight(), 6, 6);
+                        g2.setColor(isSelected() ? ACCENT : sep());
+                        g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 6, 6);
+                        g2.dispose();
+                        super.paintComponent(g);
+                    }
+                };
+                b.setContentAreaFilled(false);
+                b.setFocusPainted(false);
+                b.setRolloverEnabled(true);
+                b.addItemListener(e -> paint(b));
+                b.addActionListener(e -> { cur = v; change.run(); });
+                g.add(b);
+                btns.add(b);
+                add(b);
+            }
+            set(initial);
+        }
+
+        void onChange(Runnable r) { change = r; }
+
+        T get() { return cur; }
+
+        /** Selects without firing the change listener. */
+        void set(T v) {
+            cur = v;
+            for (int i = 0; i < vals.size(); i++) btns.get(i).setSelected(vals.get(i).equals(v));
+        }
+
+        private static void paint(JToggleButton b) {
+            b.setForeground(b.isSelected() ? ON_ACCENT : UIManager.getColor("Button.foreground"));
+        }
+    }
+
+    /** On/off switch (a check box underneath, so selection, actions and accessibility work as usual). */
+    private static final class Switch extends JCheckBox {
+        Switch(boolean on) {
+            super("", on);
+            setOpaque(false);
+            setFocusPainted(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        @Override public Dimension getPreferredSize() { return new Dimension(42, 24); }
+
+        @Override protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = 38, h = 20, x = (getWidth() - w) / 2, y = (getHeight() - h) / 2;
+            g2.setColor(isSelected() ? ACCENT : new Color(0x6B6B6B));
+            g2.fillRoundRect(x, y, w, h, h, h);
+            g2.setColor(isSelected() ? ON_ACCENT : Color.WHITE);
+            g2.fillOval(isSelected() ? x + w - h + 3 : x + 3, y + 3, h - 6, h - 6);
+            if (hasFocus()) { g2.setColor(ACCENT); g2.drawRoundRect(x - 2, y - 2, w + 3, h + 3, h + 4, h + 4); }
+            g2.dispose();
+        }
+    }
+
+    /** Line numbers (one per displayed row, removed header rows included) next to a pane. */
+    private final class Gutter extends JComponent {
+        private final int side;
+
+        Gutter(int side) { this.side = side; }
+
+        @Override public Dimension getPreferredSize() {
+            int n = disp[side] == null ? 1 : disp[side].rows.size();
+            return new Dimension(getFontMetrics(panes[side].getFont()).stringWidth(String.valueOf(Math.max(n, 99))) + 18, 1);
+        }
+
+        @Override protected void paintComponent(Graphics g) {
+            g.setColor(panes[side].getBackground());
+            g.fillRect(0, 0, getWidth(), getHeight());
+            Display d = disp[side];
+            if (d == null) return;
+            g.setFont(panes[side].getFont());
+            g.setColor(orElse(UIManager.getColor("Label.disabledForeground"), Color.GRAY));
+            FontMetrics fm = g.getFontMetrics();
+            Rectangle clip = g.getClipBounds();
+            try {
+                for (int r = 0; r < d.rows.size(); r++) {
+                    Rectangle2D a = panes[side].modelToView2D(d.rowStart(r));
+                    if (a == null || a.getY() + a.getHeight() < clip.y) continue;
+                    if (a.getY() > clip.y + clip.height) break;
+                    String num = String.valueOf(r + 1);
+                    g.drawString(num, getWidth() - 8 - fm.stringWidth(num), (int) (a.getY() + (a.getHeight() - fm.getHeight()) / 2) + fm.getAscent());
+                }
+            } catch (BadLocationException ignored) {
+                // positions come from the same document
+            }
+        }
     }
 
     // ---------- state -> view
 
+    private Settings.Mode mode() { return modeSeg.get(); }
+
     private void arrange() {
         paneArea.removeAll();
-        Settings.Mode m = (Settings.Mode) mode.getSelectedItem();
-        JScrollPane a = titled("Request", panes[0]), b = titled("Response", panes[1]);
-        switch (m) {
+        JPanel a = titled("Request", 0), b = titled("Response", 1);
+        switch (mode()) {
             case REQUEST -> paneArea.add(a);
             case RESPONSE -> paneArea.add(b);
             case SIDE -> { JSplitPane sp = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, a, b); sp.setResizeWeight(0.5); paneArea.add(sp); }
@@ -250,11 +629,28 @@ final class EditorWindow extends JDialog {
         paneArea.repaint();
     }
 
-    private static JScrollPane titled(String t, JTextPane p) {
-        JScrollPane sp = new JScrollPane(p);
-        sp.setBorder(BorderFactory.createTitledBorder(t));
-        sp.setPreferredSize(new Dimension(420, 260));
-        return sp;
+    private JPanel titled(String t, int i) {
+        JLabel l = new JLabel(t);
+        l.setFont(l.getFont().deriveFont(Font.BOLD, l.getFont().getSize2D() + 2f));
+        l.setBorder(BorderFactory.createEmptyBorder(6, 8, 4, 8));
+        JPanel p = new JPanel(new BorderLayout());
+        p.add(l, BorderLayout.NORTH);
+        p.add(scrolls[i], BorderLayout.CENTER);
+        p.setPreferredSize(new Dimension(420, 260));
+        return p;
+    }
+
+    /** Panes only, or panes above the rendered preview. */
+    private void layoutCenter() {
+        center.removeAll();
+        if (previewBtn.isSelected()) {
+            JSplitPane v = new JSplitPane(JSplitPane.VERTICAL_SPLIT, paneArea, preview);
+            v.setResizeWeight(0.6);
+            center.add(v);
+            scheduleImage();
+        } else center.add(paneArea);
+        center.revalidate();
+        center.repaint();
     }
 
     private void updateColorBtn() {
@@ -262,17 +658,134 @@ final class EditorWindow extends JDialog {
         colorBtn.setForeground(rgb < 0 ? UIManager.getColor("Button.foreground") : new Color(rgb));
     }
 
-    private void optionsChanged() {
-        ov.applyRules = rulesCb.isSelected();
-        ov.mask = maskCb.isSelected() == s.maskEnabled ? null : maskCb.isSelected();
-        ov.pretty = prettyCb.isSelected() == s.prettyJson ? null : prettyCb.isSelected();
+    // ---------- headers to hide (per side, this capture only)
+
+    private String profileHeaders() { return String.join("\n", lines(String.join("\n", s.removeHeaders))); }
+
+    private static List<String> lines(String text) {
+        List<String> out = new ArrayList<>();
+        for (String l : text.split("\\R")) if (!l.isBlank()) out.add(l.trim());
+        return out;
+    }
+
+    /** null when the text equals the profile list (the profile keeps applying), else the list for this capture. */
+    private List<String> hideOverride(String text) {
+        List<String> l = lines(text);
+        return l.equals(lines(profileHeaders())) ? null : l;
+    }
+
+    private void loadHdrArea() {
+        Scope sc = hdrScope.get();
+        String t = sc == Scope.REQUEST ? hdr[0] : sc == Scope.RESPONSE ? hdr[1] : hdr[0];
+        if (sc == Scope.BOTH && !hdr[0].equals(hdr[1])) { // sides differ: show the union, applied only once edited
+            List<String> u = lines(hdr[0]);
+            for (String l : lines(hdr[1])) if (!u.contains(l)) u.add(l);
+            t = String.join("\n", u);
+        }
+        loadingHdr = true;
+        hdrArea.setText(t);
+        loadingHdr = false;
+    }
+
+    private void hdrEdited() {
+        if (loadingHdr) return;
+        Scope sc = hdrScope.get();
+        if (sc != Scope.RESPONSE) hdr[0] = hdrArea.getText();
+        if (sc != Scope.REQUEST) hdr[1] = hdrArea.getText();
+        docDebounce.restart();
+    }
+
+    private void syncOverrides() {
+        ov.applyRules = rulesSw.isSelected();
+        ov.mask = maskSw.isSelected() == s.maskEnabled ? null : maskSw.isSelected();
+        ov.pretty = prettySw.isSelected() == s.prettyJson ? null : prettySw.isSelected();
+        ov.status = infoSw.isSelected() == s.showStatus ? null : infoSw.isSelected();
+        ov.timestamp = tsSw.isSelected();
+        ov.hideReq = hideOverride(hdr[0]);
+        ov.hideRes = hideOverride(hdr[1]);
+        ov.manual.clear();
+        ov.manual.addAll(mm.list());
+    }
+
+    private void optionsChanged() { refreshDocs(); }
+
+    // ---------- template (profile)
+
+    private void resetToTemplate() {
+        imgW.setValue(s.width);
+        scaleSeg.set(new Scale(s.scale));
+        modeSeg.set(s.mode);
+        styleBox.setSelectedItem(s.hlStyle);
+        maskSw.setSelected(s.maskEnabled);
+        prettySw.setSelected(s.prettyJson);
+        infoSw.setSelected(s.showStatus);
+        tsSw.setSelected(false);
+        hdr[0] = hdr[1] = profileHeaders();
+        ov.resetHeaders();
+        loadHdrArea();
+        arrange();
+        refreshDocs();
+        setStatus("Back to the settings of profile " + profile + ".", false);
+    }
+
+    private void updateTemplate() {
+        s.width = (Integer) imgW.getValue();
+        s.scale = scaleSeg.get().k();
+        s.mode = mode();
+        s.hlStyle = (Shapes.Style) styleBox.getSelectedItem();
+        s.maskEnabled = maskSw.isSelected();
+        s.prettyJson = prettySw.isSelected();
+        s.showStatus = infoSw.isSelected();
+        boolean same = lines(hdr[0]).equals(lines(hdr[1]));
+        if (same) s.removeHeaders = lines(hdr[0]);
+        persist.run();
+        refreshDocs();
+        setStatus("Profile " + profile + " updated" + (same ? "." : " (the headers were not saved: request and response lists differ, a profile has one list)."), !same);
+        log.accept("profile " + profile + " updated from the screenshot mode window");
+    }
+
+    // ---------- model <-> view
+
+    private static boolean redaction(Manual m) { return m.isMask() || m.isCollapse(); }
+
+    private List<Manual> selectedManuals() {
+        List<Manual> l = new ArrayList<>(list.getSelectedValuesList());
+        l.addAll(redList.getSelectedValuesList());
+        return l;
+    }
+
+    private Manual selectedManual() {
+        Manual m = list.getSelectedValue();
+        return m != null ? m : redList.getSelectedValue();
+    }
+
+    private void selectManual(Manual m) { (redaction(m) ? redList : list).setSelectedValue(m, true); }
+
+    private void removeSelected(JList<Manual> l) {
+        List<Integer> ids = new ArrayList<>();
+        for (Manual m : l.getSelectedValuesList()) ids.add(m.id());
+        mm.remove(ids);
         refreshDocs();
     }
 
-    /** Re-prepares both messages with the current overrides and manual highlights and refreshes panes, list and preview. */
+    private void clearAll(DefaultListModel<Manual> model) {
+        List<Integer> ids = new ArrayList<>();
+        for (int i = 0; i < model.size(); i++) ids.add(model.get(i).id());
+        mm.remove(ids);
+        refreshDocs();
+    }
+
+    private static void reselect(JList<Manual> l, DefaultListModel<Manual> model, List<Integer> ids) {
+        int[] idx = new int[model.size()];
+        int n = 0;
+        for (int i = 0; i < model.size(); i++) if (ids.contains(model.get(i).id())) idx[n++] = i;
+        l.setSelectedIndices(java.util.Arrays.copyOf(idx, n));
+    }
+
+    /** Re-prepares both messages with the current overrides and manual highlights and refreshes panes, lists and preview. */
     private void refreshDocs() {
-        ov.manual.clear();
-        ov.manual.addAll(mm.list());
+        docDebounce.stop();
+        syncOverrides();
         List<String> notes = new ArrayList<>();
         List<String> shared = HeaderFilter.readShared(s.sharedHeadersFile, notes);
         byte[][] raws = {req, res};
@@ -298,17 +811,19 @@ final class EditorWindow extends JDialog {
             }
         }
         for (int i = 0; i < 2; i++) fillPane(i);
-        updating = true;
         List<Integer> sel = new ArrayList<>();
-        for (Manual m : list.getSelectedValuesList()) sel.add(m.id());
+        for (Manual m : selectedManuals()) sel.add(m.id());
+        updating = true;
         listModel.clear();
-        List<Integer> idx = new ArrayList<>();
-        for (Manual m : mm.list()) {
-            listModel.addElement(m);
-            if (sel.contains(m.id())) idx.add(listModel.size() - 1);
-        }
-        list.setSelectedIndices(idx.stream().mapToInt(Integer::intValue).toArray());
+        redModel.clear();
+        for (Manual m : mm.list()) (redaction(m) ? redModel : listModel).addElement(m);
+        reselect(list, listModel, sel);
+        reselect(redList, redModel, sel);
         updating = false;
+        noHl.setVisible(listModel.isEmpty());
+        list.setVisible(!listModel.isEmpty());
+        noRed.setVisible(redModel.isEmpty());
+        redList.setVisible(!redModel.isEmpty());
         paintHighlights(0);
         paintHighlights(1);
         updateHint();
@@ -321,6 +836,7 @@ final class EditorWindow extends JDialog {
     private void fillPane(int i) {
         JTextPane p = panes[i];
         Display d = disp[i];
+        Point keep = scrolls[i].getViewport().getViewPosition();
         Color fg = orElse(UIManager.getColor("TextPane.foreground"), UIManager.getColor("Label.foreground"));
         p.setBackground(orElse(UIManager.getColor("TextPane.background"), UIManager.getColor("Panel.background")));
         p.setForeground(fg);
@@ -328,6 +844,8 @@ final class EditorWindow extends JDialog {
         if (d == null) {
             try { sd.insertString(0, i == 0 ? "(no request)" : "(no response)", null); } catch (BadLocationException ignored) { }
             p.setDocument(sd);
+            gutters[i].revalidate();
+            gutters[i].repaint();
             return;
         }
         try {
@@ -354,8 +872,16 @@ final class EditorWindow extends JDialog {
         } catch (BadLocationException e) {
             throw new IllegalStateException(e);
         }
+        SimpleAttributeSet hang = new SimpleAttributeSet(); // wrapped rows line up with the text, not with the 2 char marker
+        float w = p.getFontMetrics(p.getFont()).charWidth(' ') * Display.PREFIX;
+        StyleConstants.setLeftIndent(hang, w);
+        StyleConstants.setFirstLineIndent(hang, -w);
+        sd.setParagraphAttributes(0, sd.getLength(), hang, false);
         p.setDocument(sd);
         p.setCaretPosition(0);
+        gutters[i].revalidate();
+        gutters[i].repaint();
+        SwingUtilities.invokeLater(() -> scrolls[i].getViewport().setViewPosition(keep)); // keep the scroll position across refreshes
     }
 
     private static Color orElse(Color c, Color d) { return c != null ? c : d != null ? d : Color.GRAY; }
@@ -381,7 +907,7 @@ final class EditorWindow extends JDialog {
                 }
             }
             List<Integer> selIds = new ArrayList<>();
-            for (Manual m : list.getSelectedValuesList()) selIds.add(m.id());
+            for (Manual m : selectedManuals()) selIds.add(m.id());
             Shapes.Style style = (Shapes.Style) styleBox.getSelectedItem();
             for (Manual m : mm.list()) {
                 if (m.request() != (i == 0) || m.hidden()) continue;
@@ -402,17 +928,16 @@ final class EditorWindow extends JDialog {
         p.repaint();
     }
 
-    /** Editor kit whose paragraphs never wrap, so one displayed line is always one visual row (highlight boxes rely on it). */
-    private static final class NoWrapKit extends StyledEditorKit {
+    /** Editor kit that wraps long lines at any character (no minimum width), so nothing is ever cut off or needs sideways scrolling. */
+    private static final class WrapKit extends StyledEditorKit {
         private final ViewFactory base = super.getViewFactory();
 
         @Override public ViewFactory getViewFactory() {
             return elem -> {
                 View v = base.create(elem);
-                if (v instanceof ParagraphView) {
-                    return new ParagraphView(elem) {
-                        @Override public void layout(int width, int height) { super.layout(Short.MAX_VALUE, height); }
-                        @Override public float getMinimumSpan(int axis) { return super.getPreferredSpan(axis); }
+                if (v instanceof LabelView) {
+                    return new LabelView(elem) {
+                        @Override public float getMinimumSpan(int axis) { return axis == View.X_AXIS ? 0 : super.getMinimumSpan(axis); }
                     };
                 }
                 return v;
@@ -432,25 +957,38 @@ final class EditorWindow extends JDialog {
             this.color = color; this.width = width; this.fillOnly = fillOnly; this.selected = selected; this.style = style; this.ranges = ranges;
         }
 
+        /** One row per visual line of the text range [s,e): a line wrapped by the pane gives several. */
+        private static void rowsOf(JTextComponent c, int s, int e, List<Shapes.Row> out) throws BadLocationException {
+            if (e <= s) return;
+            FontMetrics fm = c.getFontMetrics(c.getFont());
+            String txt = c.getDocument().getText(s, e - s);
+            Rectangle2D st = c.modelToView2D(s);
+            if (st == null) return;
+            double x0 = st.getX(), y0 = st.getY(), h = st.getHeight();
+            for (int p = s + 1; p <= e; p++) {
+                Rectangle2D q = c.modelToView2D(p);
+                if (q == null || Math.abs(q.getY() - y0) <= 1) continue;
+                double x1 = c.modelToView2D(p - 1).getX() + fm.charWidth(txt.charAt(p - 1 - s)); // right edge of the last char on the row
+                out.add(new Shapes.Row(x0, Math.max(x0 + 2, x1), y0, y0 + h - 1));
+                x0 = q.getX(); y0 = q.getY(); h = q.getHeight();
+            }
+            Rectangle2D end = c.modelToView2D(e);
+            if (end != null && Math.abs(end.getY() - y0) <= 1 && end.getX() > x0 + 0.5) out.add(new Shapes.Row(x0, Math.max(x0 + 2, end.getX()), y0, y0 + h - 1));
+        }
+
         @Override public void paint(Graphics g, int p0, int p1, Shape bounds, JTextComponent c) {
             try {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 List<Shapes.Row> rows = new ArrayList<>();
-                if (fillOnly) { // rule highlight: translucent fill on a single row
-                    Rectangle2D a = c.modelToView2D(p0), b = c.modelToView2D(p1);
-                    if (a != null && b != null) {
-                        g2.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 95));
-                        g2.fill(new RoundRectangle2D.Double(a.getX(), a.getY() + 1, Math.max(2, b.getX() - a.getX()), a.getHeight() - 2, 4, 4));
-                    }
+                if (fillOnly) { // rule highlight: translucent fill, one rect per visual row (a wrapped match has several)
+                    rowsOf(c, p0, p1, rows);
+                    g2.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 95));
+                    for (Shapes.Row r : rows) g2.fill(new RoundRectangle2D.Double(r.x0(), r.top() + 1, r.x1() - r.x0(), r.bottom() - r.top() - 1, 4, 4));
                     g2.dispose();
                     return;
                 }
-                for (int[] r : ranges) {
-                    Rectangle2D a = c.modelToView2D(r[0]), b = c.modelToView2D(r[1]);
-                    if (a == null || b == null) continue;
-                    rows.add(new Shapes.Row(a.getX(), Math.max(a.getX() + 2, b.getX()), a.getY(), a.getY() + a.getHeight() - 1));
-                }
+                for (int[] r : ranges) rowsOf(c, r[0], r[1], rows);
                 Shapes.Geometry geo = Shapes.build(style, rows, 2);
                 Color fill = new Color(color.getRed(), color.getGreen(), color.getBlue(), selected ? 70 : 35);
                 g2.setStroke(selected ? new BasicStroke(width + 1, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[]{5f, 3f}, 0f)
@@ -522,8 +1060,8 @@ final class EditorWindow extends JDialog {
     private void pickManual(int side, MouseEvent e) {
         if (disp[side] == null) return;
         Manual m = manualAt(side, panes[side].viewToModel2D(e.getPoint()));
-        if (m != null) list.setSelectedValue(m, true);
-        else list.clearSelection();
+        if (m != null) selectManual(m);
+        else { list.clearSelection(); redList.clearSelection(); }
     }
 
     private void popup(MouseEvent e, int side) {
@@ -551,7 +1089,7 @@ final class EditorWindow extends JDialog {
         m.add(co);
         JMenuItem rule = new JMenuItem("Save as rule...");
         rule.setEnabled(hasSel || manualAt(side, off) != null);
-        rule.addActionListener(a -> { Manual mm0 = hasSel ? null : manualAt(side, off); if (mm0 != null) list.setSelectedValue(mm0, true); saveAsRule(side); });
+        rule.addActionListener(a -> { Manual mm0 = hasSel ? null : manualAt(side, off); if (mm0 != null) selectManual(mm0); saveAsRule(side); });
         m.add(rule);
         Manual under = manualAt(side, off);
         if (under != null) {
@@ -566,7 +1104,7 @@ final class EditorWindow extends JDialog {
 
     /** Pre-filled rule form from a selected manual highlight, else from the current pane selection. */
     private void saveAsRule(int paneHint) {
-        Manual m = list.getSelectedValue();
+        Manual m = selectedManual();
         int side;
         String text;
         Doc.Line l;
@@ -632,11 +1170,11 @@ final class EditorWindow extends JDialog {
 
     private Opts opts() {
         Opts o = Opts.from(s);
-        o.mode = (Settings.Mode) mode.getSelectedItem();
-        ov.manual.clear();
-        ov.manual.addAll(mm.list());
+        o.mode = mode();
+        syncOverrides();
         o.overrides = ov;
         o.width = (Integer) imgW.getValue();
+        o.scale = scaleSeg.get().k();
         o.style = (Shapes.Style) styleBox.getSelectedItem();
         o.highlightSelection = false;
         return o;
@@ -647,11 +1185,13 @@ final class EditorWindow extends JDialog {
     /** Resulting total image width, including the side-by-side fallback to stacked. */
     private void updateHint() {
         int panes = (docs[0] != null ? 1 : 0) + (docs[1] != null ? 1 : 0);
-        Plan p = Plan.of(s, (Integer) imgW.getValue(), Math.max(1, panes), (Settings.Mode) mode.getSelectedItem());
-        totalHint.setText("= " + p.imageWidth() + " px image" + (p.fellBack() ? " (stacked: too wide for side by side)" : ""));
+        Plan p = Plan.of(s, (Integer) imgW.getValue(), Math.max(1, panes), mode());
+        int k = scaleSeg.get().k();
+        totalHint.setText(p.imageWidth() * k + " px wide, " + 96 * k + " dpi" + (p.fellBack() ? " (stacked: too wide for side by side)" : ""));
     }
 
     private void renderImage() {
+        if (!previewBtn.isSelected()) return;
         try {
             Opts o = opts();
             BufferedImage img = ShotRenderer.render(req, res, s, o, null, null, ctx);
@@ -686,6 +1226,13 @@ final class EditorWindow extends JDialog {
             setStatus("Failed: " + ex.getMessage(), true);
             log.accept("failed: " + ex);
         }
+    }
+
+    /** "2,027 bytes | 1270ms" for the response, like the Caido footer. */
+    private String metricsText() {
+        if (res == null || res.length == 0) return " ";
+        String ms = ctx.getOrDefault("elapsed", "").replace(" ", "");
+        return String.format(java.util.Locale.ROOT, "%,d bytes", res.length) + (ms.isEmpty() ? "" : " | " + ms);
     }
 
     private void setStatus(String t, boolean warn) {

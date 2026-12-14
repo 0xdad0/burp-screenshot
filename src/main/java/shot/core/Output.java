@@ -20,7 +20,7 @@ public final class Output {
         List<String> msg = new ArrayList<>();
         Path saved = null;
         if (o.save) {
-            byte[] data = ShotRenderer.encode(img, o.format, 0.95f);
+            byte[] data = ShotRenderer.encode(img, o.format, 0.98f, 96 * Math.max(1, o.appliedScale));
             saved = writeUnique(Path.of(s.outputDir), Names.fileStem(s.filenameTemplate, ctx), "." + o.format.ext(), data);
             msg.add("saved " + saved);
         }

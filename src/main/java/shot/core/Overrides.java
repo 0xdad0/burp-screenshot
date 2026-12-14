@@ -16,6 +16,14 @@ public final class Overrides {
     /** Ask Prep for source-offset maps even without manual highlights (the editor needs them to create some). */
     public boolean wantMaps;
     public final List<Manual> manual = new ArrayList<>();
+    /** Per-side header removal list for this capture (null = the profile list). An entry starting with '!' always shows the header. */
+    public List<String> hideReq, hideRes;
+    /** Response status line on the response bar for this capture (null = profile). */
+    public Boolean status;
+    /** Capture time in the bottom caption of the image. */
+    public boolean timestamp;
+
+    public List<String> hide(boolean request) { return request ? hideReq : hideRes; }
 
     public Map<Integer, Boolean> headers(boolean request) { return request ? reqHeaders : resHeaders; }
 

@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class CoreTest {
     private static Settings withRules() {
         Settings s = new Settings();
+        s.scale = 1;
         s.rules.add(new Rule(true, Rule.Target.RESPONSE, Rule.Scope.VALUE, "Apache/[\\d.]+", "", 0));
         s.rules.add(new Rule(true, Rule.Target.RESPONSE, Rule.Scope.BODY, "SQLSTATE\\[\\d+\\]", "#0066FF", 3));
         s.rules.add(new Rule(true, Rule.Target.REQUEST, Rule.Scope.LINE, "^POST ", "", 0));

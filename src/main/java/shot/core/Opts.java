@@ -16,6 +16,10 @@ public final class Opts {
     public Shapes.Style style;
     /** Image width per message for this capture (null = profile width); goes through the same renderer path. */
     public Integer width;
+    /** Image scale for this capture (null = profile). */
+    public Integer scale;
+    /** Set by the renderer: the scale actually used (it can be lowered to keep huge images within memory); drives the DPI metadata. */
+    public int appliedScale = 1;
 
     public static Opts from(Settings s) {
         Opts o = new Opts();

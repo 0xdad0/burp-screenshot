@@ -13,6 +13,7 @@ public final class Names {
         Map<String, String> m = new LinkedHashMap<>();
         m.put("date", t.format(DateTimeFormatter.ofPattern("yyyy-MM-dd")));
         m.put("time", t.format(DateTimeFormatter.ofPattern("HHmmss")));
+        m.put("timestamp", t.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
         m.put("host", host == null ? "" : host);
         m.put("method", method == null ? "" : method);
         String p = path == null ? "" : path;

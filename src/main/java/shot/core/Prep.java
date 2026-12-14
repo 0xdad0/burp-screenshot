@@ -45,7 +45,13 @@ public final class Prep {
         boolean mask = ov != null && ov.mask != null ? ov.mask : s.maskEnabled;
         boolean rules = ov == null || ov.applyRules;
         java.util.Map<Integer, Boolean> forced = ov == null ? java.util.Map.of() : ov.headers(request);
-        List<HeaderFilter.Named> drop = HeaderFilter.named(s.removeHeaders, "profile list", false);
+        List<String> hideList = ov != null && ov.hide(request) != null ? ov.hide(request) : s.removeHeaders, dropEntries = new ArrayList<>(), showEntries = new ArrayList<>();
+        for (String e : hideList) { // "!Name" = always show, wins over every removal entry
+            if (e.trim().startsWith("!")) showEntries.add(e.trim().substring(1));
+            else dropEntries.add(e);
+        }
+        List<HeaderFilter.Named> drop = HeaderFilter.named(dropEntries, "profile list", false);
+        List<HeaderFilter.Named> always = HeaderFilter.named(showEntries, "always show", false);
         if (c != null && c.shared() != null) drop.addAll(HeaderFilter.named(c.shared(), "shared headers file", true));
         String encoding = "";
         int pos = 0;
@@ -63,6 +69,7 @@ public final class Prep {
                 String name = h.substring(0, col);
                 if (name.equalsIgnoreCase("Content-Encoding")) encoding = h.substring(col + 1).trim().toLowerCase();
                 String why = HeaderFilter.why(drop, name);
+                if (why != null && HeaderFilter.why(always, name) != null) why = null;
                 Boolean f = forced.get(idx); // per-capture override: true = removed, false = kept
                 keep = f != null ? !f : why == null;
                 if (!keep) doc.removed.add(new Doc.Removed(doc.lines.size(), h, f != null ? "this capture (manual)" : why, idx, f != null));

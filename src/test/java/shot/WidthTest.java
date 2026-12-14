@@ -25,6 +25,7 @@ class WidthTest {
     @Test
     void overrideIsAppliedWithoutTouchingTheProfile() {
         Settings s = new Settings();
+        s.scale = 1;
         s.width = 600;
         Opts o = Opts.from(s);
         o.mode = Settings.Mode.REQUEST;
@@ -43,6 +44,7 @@ class WidthTest {
     @Test
     void sideBySideTotalAndFallbackBoundary() {
         Settings s = new Settings();
+        s.scale = 1;
         s.sideGap = 1;
         s.maxTotalWidth = 2001;
         Opts o = Opts.from(s);

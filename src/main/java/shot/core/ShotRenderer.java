@@ -3,7 +3,9 @@ package shot.core;
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageTypeSpecifier;
 import javax.imageio.ImageWriter;
+import javax.imageio.metadata.IIOMetadata;
 import javax.imageio.stream.MemoryCacheImageOutputStream;
 import java.awt.*;
 import java.awt.geom.RoundRectangle2D;
@@ -72,7 +74,7 @@ public final class ShotRenderer {
             Doc d = docs.get(i);
             panels.add(Layout.layout(d, fm::charWidth, plan.widths()[i] - 2 * pad, s.wrap, s.maxBodyLines));
             label[i] = s.showLabels ? (d.request ? s.requestLabel : s.responseLabel) : "";
-            status[i] = !d.request && s.showStatus ? status(res, "{status}, {size}, {elapsed}", ctx) : "";
+            status[i] = !d.request && (o.overrides != null && o.overrides.status != null ? o.overrides.status : s.showStatus) ? status(res, "{status}, {size}, {elapsed}", ctx) : "";
             bar[i] = label[i].isEmpty() && status[i].isEmpty() ? 0 : barH;
             ph[i] = bar[i] + 2 * pad + Math.max(1, panels.get(i).size()) * lineH;
         }
@@ -90,7 +92,7 @@ public final class ShotRenderer {
                 }
             }
         }
-        int k = Math.min(3, Math.max(1, s.scale));
+        int k = Math.min(Settings.MAX_SCALE, Math.max(1, o.scale != null ? o.scale : s.scale));
         Font small0 = font.deriveFont(Math.max(8f, s.fontSize - 2f));
         int shown = Math.min(legend.size(), MAX_LEGEND), legLine = fontHeight(small0) + 3;
         int legH = shown == 0 ? 0 : shown * legLine + (legend.size() > shown ? legLine : 0) + pad;
@@ -100,9 +102,15 @@ public final class ShotRenderer {
         else h = ph[0];
 
         String caption = s.watermark == null ? "" : Names.fill(s.watermark, ctx).trim();
+        if (o.overrides != null && o.overrides.timestamp && !ctx.getOrDefault("timestamp", "").isEmpty())
+            caption = ctx.get("timestamp") + (caption.isEmpty() ? "" : "  |  " + caption);
         Font small = font.deriveFont(Math.max(8f, s.fontSize - 2f));
         int capH = caption.isEmpty() ? 0 : fontHeight(small) + pad / 2 + 2;
 
+        int want = k;
+        while (k > 1 && (long) w * k * (h + legH + capH) * k > MAX_PIXELS) k--; // keep huge captures within memory
+        if (k < want) o.notes.add("image scale lowered from " + want + "x to " + k + "x (the image would exceed " + MAX_PIXELS / 1_000_000 + " megapixels)");
+        o.appliedScale = k;
         BufferedImage img = new BufferedImage(w * k, (h + legH + capH) * k, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         hints(g);
@@ -206,7 +214,11 @@ public final class ShotRenderer {
         return h;
     }
 
+    private static final long MAX_PIXELS = 60_000_000L;
+
     private static void hints(Graphics2D g) {
+        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_OFF);
@@ -346,21 +358,44 @@ public final class ShotRenderer {
         };
     }
 
-    public static byte[] encode(BufferedImage img, Settings.Format f, float quality) throws java.io.IOException {
+    public static byte[] encode(BufferedImage img, Settings.Format f, float quality) throws java.io.IOException { return encode(img, f, quality, 96); }
+
+    /** Encodes with the pixel density written into the file (PNG pHYs / JPEG JFIF), so Word and PDF tools size it correctly. */
+    public static byte[] encode(BufferedImage img, Settings.Format f, float quality, int dpi) throws java.io.IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        if (f == Settings.Format.PNG) {
-            ImageIO.write(img, "png", bos);
-        } else {
-            ImageWriter w = ImageIO.getImageWritersByFormatName("jpg").next();
-            ImageWriteParam prm = w.getDefaultWriteParam();
+        boolean png = f == Settings.Format.PNG;
+        ImageWriter w = ImageIO.getImageWritersByFormatName(png ? "png" : "jpg").next();
+        ImageWriteParam prm = w.getDefaultWriteParam();
+        if (!png) {
             prm.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
             prm.setCompressionQuality(quality);
-            try (MemoryCacheImageOutputStream out = new MemoryCacheImageOutputStream(bos)) {
-                w.setOutput(out);
-                w.write(null, new IIOImage(img, null, null), prm);
-            } finally {
-                w.dispose();
+        }
+        IIOMetadata meta = w.getDefaultImageMetadata(ImageTypeSpecifier.createFromRenderedImage(img), prm);
+        try {
+            String fmt = meta.getNativeMetadataFormatName();
+            javax.imageio.metadata.IIOMetadataNode root = (javax.imageio.metadata.IIOMetadataNode) meta.getAsTree(fmt);
+            if (png) {
+                javax.imageio.metadata.IIOMetadataNode p = new javax.imageio.metadata.IIOMetadataNode("pHYs");
+                String ppm = Integer.toString((int) Math.round(dpi / 0.0254));
+                p.setAttribute("pixelsPerUnitXAxis", ppm);
+                p.setAttribute("pixelsPerUnitYAxis", ppm);
+                p.setAttribute("unitSpecifier", "meter");
+                root.appendChild(p);
+            } else {
+                javax.imageio.metadata.IIOMetadataNode jfif = (javax.imageio.metadata.IIOMetadataNode) root.getElementsByTagName("app0JFIF").item(0);
+                jfif.setAttribute("resUnits", "1"); // dots per inch
+                jfif.setAttribute("Xdensity", Integer.toString(dpi));
+                jfif.setAttribute("Ydensity", Integer.toString(dpi));
             }
+            meta.setFromTree(fmt, root);
+        } catch (javax.imageio.metadata.IIOInvalidTreeException | RuntimeException e) {
+            meta = null; // the image is still valid without the density tag
+        }
+        try (MemoryCacheImageOutputStream out = new MemoryCacheImageOutputStream(bos)) {
+            w.setOutput(out);
+            w.write(null, new IIOImage(img, null, meta), prm);
+        } finally {
+            w.dispose();
         }
         return bos.toByteArray();
     }

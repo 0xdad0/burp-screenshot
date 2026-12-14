@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 
 /**
  * Context menu: "Screenshot request/response" (dialog), a quick variant using the active profile, and
- * "Screenshot (edit highlights...)" which opens the interactive editor window (first row only when several are selected).
+ * "Screenshot mode..." which opens the interactive editor window (first row only when several are selected).
  */
 final class Menu implements ContextMenuItemsProvider {
     private static final int MAX_ROWS = 25;
@@ -59,7 +59,7 @@ final class Menu implements ContextMenuItemsProvider {
         });
         JMenuItem quick = new JMenuItem("Screenshot request/response (quick, defaults)");
         quick.addActionListener(a -> run(items, ext.settings(), Opts.from(ext.settings()), fsel));
-        JMenuItem edit = new JMenuItem("Screenshot (edit highlights...)");
+        JMenuItem edit = new JMenuItem("Screenshot mode...");
         edit.addActionListener(a -> edit(items, ext.settings(), Opts.from(ext.settings()), fsel));
         JMenu copy = new JMenu("Copy as text");
         for (var w : TextCopy.Which.values()) {
@@ -122,6 +122,7 @@ final class Menu implements ContextMenuItemsProvider {
                 elapsed = t.get().timeBetweenRequestSentAndEndOfResponse().toMillis() + " ms";
         } catch (RuntimeException ignored) { }
         ctx.put("elapsed", elapsed);
+        ctx.put("url", rr.request().url());
         ext.setLast(req, res);
         return new Job(req, res, ctx);
     }

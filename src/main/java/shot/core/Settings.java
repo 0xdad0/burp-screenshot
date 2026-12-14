@@ -33,8 +33,9 @@ public final class Settings {
     public int width = 900, fontSize = 13, padding = 14, maxBodyLines = 40, borderWidth = 2;
     public String fontFamily = "Consolas", borderColor = "#E02020";
     public boolean wrap = true, rounded = true;
-    /** Image scale for crisp output in documents (1..3): layout is unchanged, pixels are multiplied. */
-    public int scale = 1;
+    /** Image scale for crisp output in documents (1..MAX_SCALE): layout is unchanged, pixels are multiplied (DPI = 96 x scale). */
+    public int scale = 2;
+    public static final int MAX_SCALE = 4;
     /** Numbered badges on every highlight, optionally with a legend strip under the image. */
     public boolean callouts = false, calloutLegend = false;
     public boolean prettyJson = false, colorJson = true;
@@ -101,7 +102,7 @@ public final class Settings {
         m.put("clipboard", clipboard); m.put("save", save); m.put("outputDir", outputDir);
         m.put("filenameTemplate", filenameTemplate); m.put("watermark", watermark);
         m.put("embedClipboard", embedClipboard); m.put("embedCaption", embedCaption); m.put("figureCounter", figureCounter);
-        m.put("scale", scale); m.put("callouts", callouts); m.put("calloutLegend", calloutLegend);
+        m.put("scale", scale); m.put("hiDpi", true); m.put("callouts", callouts); m.put("calloutLegend", calloutLegend);
         m.put("removeHeaders", new ArrayList<Object>(removeHeaders)); m.put("sharedHeadersFile", sharedHeadersFile);
         m.put("borderColor", borderColor); m.put("borderWidth", borderWidth); m.put("rounded", rounded); m.put("multiLineStyle", hlStyle.name());
         m.put("maskEnabled", maskEnabled); m.put("maskPatterns", new ArrayList<Object>(maskPatterns));
@@ -137,7 +138,8 @@ public final class Settings {
         s.watermark = str(m, "watermark", s.watermark);
         s.embedClipboard = b(m, "embedClipboard", s.embedClipboard); s.embedCaption = str(m, "embedCaption", s.embedCaption);
         s.figureCounter = Math.max(1, i(m, "figureCounter", s.figureCounter));
-        s.scale = Math.min(3, Math.max(1, i(m, "scale", s.scale))); s.callouts = b(m, "callouts", s.callouts);
+        // profiles saved before the 2x default carry scale 1 without the hiDpi marker: raise them once
+        s.scale = Math.min(MAX_SCALE, Math.max(m.containsKey("hiDpi") ? 1 : 2, i(m, "scale", s.scale))); s.callouts = b(m, "callouts", s.callouts);
         s.calloutLegend = b(m, "calloutLegend", s.calloutLegend);
         if (m.get("removeHeaders") instanceof List<?> l) s.removeHeaders = strs(l);
         s.sharedHeadersFile = str(m, "sharedHeadersFile", s.sharedHeadersFile);

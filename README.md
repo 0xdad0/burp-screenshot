@@ -25,28 +25,33 @@ Right-click a Proxy history row (multi-select up to 25), a Repeater message or a
 - **Screenshot request/response (quick, defaults)**: no dialog, uses the active profile (one click).
 - **Screenshot (quick width)**: submenu with the profile width and the profile's preset widths (setting "Quick widths"), one
   click each, no dialog.
-- **Screenshot (edit highlights...)**: interactive window, see below.
+- **Screenshot mode...**: interactive window, see below.
 - **Copy as text**: Copy request, Copy response, or both, as Markdown (fenced `http` blocks) or raw. By default the text gets
   the same header removal, masking and JSON pretty-print as the image. Several rows are separated by `---`.
 
 Layouts: request only, response only, side by side (default), stacked. Panes are drawn like Burp's message editor (grey Request/Response bar with Pretty/Raw/Hex tabs, orange active tab; Burp-like light and dark colors; "Title bars" turns the bar off). If the message was selected in an editor, the selected text
 is boxed exactly (not every occurrence).
 
-## Edit and capture window
+## Screenshot mode window
 
-Per capture, nothing is saved unless you choose so.
+Right-click > **Screenshot mode...**. Laid out like the Caido screenshot mode; per capture, nothing is saved unless you press **Update**.
 
-- Select text in the request or response and press **Highlight selection** (Ctrl+H). A multi-line selection is one shape.
-- Right-click a header line to remove or restore it for this capture only. Mask and JSON pretty-print can be toggled too.
-- **Mask selection** (button or right-click) replaces the selected text with a solid bar for this capture only, without a rule;
-  **Collapse lines** replaces the lines of the selection with `[... N lines omitted ...]`. Both are listed (masked text is never
-  echoed in the list), undoable, and also apply to Copy as text.
-- **Also apply profile rules** off renders only your manual highlights.
-- **Image width** spinner (starts at the profile width; per pane in side by side) with the resulting total width shown, **Reset**
-  and **Save width in profile**.
-- Live preview of the real image; Undo/Redo and Remove for highlights.
-- **Save as rule...** turns a highlight into a profile rule.
-- Buttons: Save image, Copy image, Copy request/response/both as text.
+- **Top bar**: **Save Screenshot**, **Copy To Clipboard**, **Preview** (rendered image under the panes, off by default) and Close.
+- **Panes**: URL bar, request and response with line numbers (long lines wrap at any character, nothing is cut off), footer with `2,027 bytes | 1270ms`. Right-click a header line to
+  remove or restore it for this capture only.
+- **Template**: the active profile. **Update** saves width, layout, multi-line style, headers, masking, pretty-print and response
+  info into it; the refresh button goes back to the profile values.
+- **Headers to Hide**: one per line (`Name`, `Sec-Fetch-*`, `re:<regex>`), for **Both**, **Request** or **Response** only.
+  Prefix with `!` to always show a header (also works in the profile list). **Reset header toggles** undoes the right-click choices.
+- **Layout** (side by side, stacked, request only, response only) and **Content Width** (px per message).
+- **Image Quality**: 1x to 4x, shown as the output width and DPI (96 x scale).
+- **Metadata**: **Show Timestamp** (capture time in the image caption), **Show Response Info** (status, size, time on the
+  response bar), JSON/XML/HTML pretty-print.
+- **Highlights** (+ or Ctrl+H): select text in a pane; a multi-line selection is one shape. Color, border width, multi-line
+  style, **Apply profile rules** off renders only your manual highlights, Undo/Redo, Remove, **Save as rule...** turns one into a profile rule.
+- **Redactions** (+ = mask): replaces the selection with a solid bar, **Collapse** replaces its lines with `[... N lines omitted ...]`.
+  Masked text is never echoed in the list, both are undoable and also apply to Copy as text. **Apply profile masking** toggles the profile regexes.
+- **Copy as Text**: request, response or both.
 
 ## Settings
 
@@ -64,7 +69,7 @@ preferences. Four sub-tabs:
 - **Test Preview**: paste or load a sample request/response to see which headers are kept or removed, what gets
   highlighted per rule, and the rendered image, using the unsaved form values.
 
-Width: the profile width can be overridden per capture (dialog, quick-width menu, editor window; clamped to 200..6000 px).
+Width: the profile width can be overridden per capture (dialog, quick-width menu, screenshot mode window; clamped to 200..6000 px).
 The side-by-side maximum-width fallback to stacked is checked on the resulting total width (2 x width + gap). "Quick widths"
 is a comma-separated list (default 600, 900, 1200, 1600); invalid entries are ignored.
 
@@ -74,7 +79,9 @@ tokens, JWTs, `Set-Cookie`/`Cookie` values, `api_key` and `password=`/JSON secre
 
 Pretty-print covers JSON, XML and HTML (script/style/pre/textarea and comments are kept verbatim; HTML is indented heuristically).
 
-- **Image scale** (1 to 3): same layout, N times the pixels, for crisp images in Word/PDF.
+- **Image scale** (1 to 4, default 2): same layout, N times the pixels, for crisp images in Word/PDF. The file carries the
+  matching DPI (96 x scale; PNG pHYs, JPEG JFIF) so Word and PDF tools size it correctly. Profiles saved at 1x before this
+  default are raised to 2x once. A capture that would exceed 60 megapixels is rendered at a lower scale, with a note.
 - **Numbered badges** on every highlight, optionally with a **legend strip** (rule name or selection text per badge, masked text stays masked).
 - **Notes embed**: with "Save image to file" and the embed option on, the clipboard gets `![[file.png]]` and a caption
   (`Notes caption`, `{n}` = figure counter kept in the profile, Reset in Settings) instead of the image. Point the folder at the
