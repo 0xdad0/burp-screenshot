@@ -26,6 +26,8 @@ Right-click a Proxy history row (multi-select up to 25), a Repeater message or a
 - **Screenshot (quick width)**: submenu with the profile width and the profile's preset widths (setting "Quick widths"), one
   click each, no dialog.
 - **Screenshot mode...**: interactive window, see below.
+- **Hotkey** (default `Ctrl+Alt+S`): opens the screenshot mode for the message in the focused editor or the selected row, in
+  Proxy history, Repeater, Organizer, Site map and Intruder results. Change it in the Burp Screenshot tab (Screenshot mode hotkey: click the field, press the combination, Apply); it is also listed in Burp > Settings > Hotkeys.
 - **Copy as text**: Copy request, Copy response, or both, as Markdown (fenced `http` blocks) or raw. By default the text gets
   the same header removal, masking and JSON pretty-print as the image. Several rows are separated by `---`.
 
@@ -42,10 +44,12 @@ Right-click > **Screenshot mode...**. Laid out like the Caido screenshot mode; p
 - **Template**: the active profile. **Update** saves width, layout, multi-line style, headers, masking, pretty-print and response
   info into it; the refresh button goes back to the profile values.
 - **Headers to Hide**: one per line (`Name`, `Sec-Fetch-*`, `re:<regex>`), for **Both**, **Request** or **Response** only.
-  Prefix with `!` to always show a header (also works in the profile list). **Reset header toggles** undoes the right-click choices.
+  Prefix with `!` to always show a header (also works in the profile list). A line under the box counts the hidden and shown headers of each side. **Reset header toggles** undoes the right-click choices.
+- **Rows to Display**: number of body rows in the image (0 = all); longer bodies are cut around the highlights. Changing it shows the preview, because the panes always show the whole message.
 - **Layout** (side by side, stacked, request only, response only) and **Content Width** (px per message).
 - **Image Quality**: 1x to 4x, shown as the output width and DPI (96 x scale).
-- **Metadata**: **Show Timestamp** (capture time in the image caption), **Show Response Info** (status, size, time on the
+- **Metadata**: **Show Full URL** (a bar above the panes with the complete URL: scheme, host, port, path and query; wraps when long),
+  **Show Timestamp** (capture time in the image caption), **Show Response Info** (status, size, time on the
   response bar), JSON/XML/HTML pretty-print.
 - **Highlights** (+ or Ctrl+H): select text in a pane; a multi-line selection is one shape. Color, border width, multi-line
   style, **Apply profile rules** off renders only your manual highlights, Undo/Redo, Remove, **Save as rule...** turns one into a profile rule.
@@ -59,7 +63,7 @@ A fixed bar manages profiles (select, New, Duplicate, Rename, Delete, Import, Ex
 preferences. Four sub-tabs:
 
 - **Output**: layout, format, theme, copy/save, folder, file name (`{date}` `{time}` `{host}` `{method}` `{path}`), image
-  options (width, quick widths, font, wrapping, max body lines, JSON pretty-print and colors, title bars, status line), side-by-side
+  options (width, quick widths, font, wrapping, max body lines, JSON pretty-print and colors, title bars, status line, complete URL bar), side-by-side
   options, text copy options.
 - **Header**: headers to remove, one per line (`Name`, `Sec-Fetch-*` wildcard or `re:<regex>`, `#` comment), plus an
   optional shared file `{"headers": ["Cookie", "Sec-Fetch-*"]}` applied in addition and re-read on every use.
@@ -86,6 +90,11 @@ Pretty-print covers JSON, XML and HTML (script/style/pre/textarea and comments a
 - **Notes embed**: with "Save image to file" and the embed option on, the clipboard gets `![[file.png]]` and a caption
   (`Notes caption`, `{n}` = figure counter kept in the profile, Reset in Settings) instead of the image. Point the folder at the
   vault attachments folder. With several rows selected the clipboard keeps the last one.
+
+Long bodies (more rows than "Max body lines") are cut, but never past a highlight: when a selection, a manual highlight or a rule
+match would fall in the cut part, the image shows a window of 3 rows around each highlight with `[... truncated ...]` before,
+between and after. If they do not all fit, rule matches stop counting, then the window starts at the first selection or manual
+highlight. Headers are always shown.
 
 Binary bodies are shown as `[binary N bytes]`; gzip, deflate and Brotli bodies are decoded; bodies over 256 KiB are cut.
 

@@ -98,4 +98,87 @@ class ScreenshotModeTest {
         assertTrue(o.appliedScale < 4 && big.getWidth() == 6000 * o.appliedScale);
         assertFalse(o.notes.isEmpty());
     }
+
+    @Test
+    void completeUrlBarAboveThePanes() throws Exception {
+        Settings s = new Settings();
+        s.width = 500;
+        s.scale = 1;
+        Opts o = Opts.from(s);
+        o.mode = Settings.Mode.REQUEST;
+        var ctx = Names.ctx(LocalDateTime.now(), "a.example", "GET", "/");
+        ctx.put("url", "https://a.example:443/");
+        BufferedImage off = ShotRenderer.render(REQ, null, s, o, null, null, ctx);
+        o.showUrl = true;
+        BufferedImage on = ShotRenderer.render(REQ, null, s, o, null, null, ctx);
+        assertEquals(off.getWidth(), on.getWidth());
+        assertTrue(on.getHeight() > off.getHeight(), "the URL bar adds a strip");
+        ctx.put("url", "https://a.example:443/" + "long/segment/".repeat(40) + "?q=" + "x".repeat(200));
+        BufferedImage wrapped = ShotRenderer.render(REQ, null, s, o, null, null, ctx);
+        assertTrue(wrapped.getHeight() > on.getHeight(), "a long URL wraps onto more rows");
+        assertEquals(off.getHeight(), ShotRenderer.render(REQ, null, s, withUrl(o, null), null, null, ctx).getHeight(), "null follows the profile (off)");
+        s.showUrl = true;
+        assertTrue(ShotRenderer.render(REQ, null, s, withUrl(o, null), null, null, ctx).getHeight() > off.getHeight(), "profile on");
+        ctx.remove("url");
+        assertEquals(off.getHeight(), ShotRenderer.render(REQ, null, s, withUrl(o, true), null, null, ctx).getHeight(), "no URL known: no bar");
+        assertTrue(Settings.fromJson(s.toJson()).showUrl);
+    }
+
+    private static Opts withUrl(Opts o, Boolean v) {
+        o.showUrl = v;
+        return o;
+    }
+
+    private static Doc body(int n, int... highlighted) {
+        Doc d = new Doc(false);
+        d.lines.add(new Doc.Line("HTTP/1.1 200 OK", Doc.Kind.START, -1));
+        d.lines.add(new Doc.Line("", Doc.Kind.HEADER, -1));
+        for (int i = 0; i < n; i++) d.lines.add(new Doc.Line("row" + i, Doc.Kind.BODY, -1));
+        for (int h : highlighted) d.lines.get(2 + h).spans.add(new Doc.Span(0, 3, -1, 0, -2)); // manual highlight
+        return d;
+    }
+
+    private static List<String> texts(Doc d, int max) {
+        return Layout.layout(d, c -> 8, 1000, true, max).stream().map(Layout.VLine::text).toList();
+    }
+
+    @Test
+    void longBodyIsWindowedAroundTheHighlight() {
+        String cut = Prep.TRUNC_MARKER;
+        // no highlight, or one inside the first rows: unchanged (head + marker at the end)
+        assertEquals(List.of("HTTP/1.1 200 OK", "", "row0", "row1", "row2", cut), texts(body(50), 3));
+        assertEquals(List.of("HTTP/1.1 200 OK", "", "row0", "row1", "row2", cut), texts(body(50, 1), 3));
+        // highlight at row 30: headers, marker, context around it, marker
+        List<String> w = texts(body(100, 30), 9);
+        assertEquals(List.of("HTTP/1.1 200 OK", "", cut, "row27", "row28", "row29", "row30", "row31", "row32", "row33", cut), w);
+        // highlight at the very end: only a marker before
+        assertEquals(cut, texts(body(100, 99), 9).get(2));
+        assertEquals("row99", texts(body(100, 99), 9).get(texts(body(100, 99), 9).size() - 1));
+        // two distant highlights share the budget: a marker in between as well
+        // (context shrinks from 3 to 1 row so both fit in 9 rows)
+        assertEquals(List.of("HTTP/1.1 200 OK", "", cut, "row9", "row10", "row11", cut, "row79", "row80", "row81", cut), texts(body(100, 10, 80), 9));
+        // too many highlighted rows for the budget: window starts at the first one, never exceeds max body rows
+        List<String> many = texts(body(100, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31), 5);
+        assertEquals(2 + 1 + 5 + 1, many.size());
+        assertTrue(many.contains("row20"));
+    }
+
+    @Test
+    void bodyRowsOverrideBeatsTheProfile() {
+        Settings s = new Settings();
+        s.scale = 1;
+        s.maxBodyLines = 40;
+        byte[] raw = ("HTTP/1.1 200 OK\r\n\r\n" + "row\n".repeat(100)).getBytes(StandardCharsets.UTF_8);
+        Opts o = Opts.from(s);
+        o.mode = Settings.Mode.RESPONSE;
+        var ctx = Names.ctx(LocalDateTime.now(), "a.example", "GET", "/");
+        int profile = ShotRenderer.render(null, raw, s, o, null, null, ctx).getHeight();
+        o.maxBodyLines = 10;
+        int ten = ShotRenderer.render(null, raw, s, o, null, null, ctx).getHeight();
+        o.maxBodyLines = 0;
+        int all = ShotRenderer.render(null, raw, s, o, null, null, ctx).getHeight();
+        assertTrue(ten < profile && profile < all, ten + " < " + profile + " < " + all);
+        o.maxBodyLines = null;
+        assertEquals(profile, ShotRenderer.render(null, raw, s, o, null, null, ctx).getHeight(), "null follows the profile");
+    }
 }

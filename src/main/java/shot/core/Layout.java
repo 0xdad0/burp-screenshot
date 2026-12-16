@@ -42,11 +42,8 @@ public final class Layout {
 
     public static List<VLine> layout(Doc doc, Measure m, int widthPx, boolean wrap, int maxBodyLines) {
         List<VLine> out = new ArrayList<>();
-        int body = 0;
-        boolean truncated = false;
         java.util.IdentityHashMap<Doc.Span, Integer> ids = new java.util.IdentityHashMap<>();
         int[] next = {FIRST_AUTO_GID};
-        outer:
         for (Doc.Line l : doc.lines) {
             List<int[]> segs;
             boolean ell = false;
@@ -64,8 +61,6 @@ public final class Layout {
                 segs = List.of(new int[]{0, k});
             }
             for (int[] seg : segs) {
-                if (l.kind == Doc.Kind.BODY && maxBodyLines > 0 && body >= maxBodyLines) { truncated = true; break outer; }
-                if (l.kind == Doc.Kind.BODY) body++;
                 List<Doc.Span> sp = new ArrayList<>();
                 for (Doc.Span s : l.spans) {
                     int lo = Math.max(s.start(), seg[0]), hi = Math.min(s.end(), seg[1]);
@@ -79,7 +74,67 @@ public final class Layout {
                 out.add(new VLine(l, seg[0], text, sp));
             }
         }
-        if (truncated) out.add(new VLine(new Doc.Line(Prep.TRUNC_MARKER, Doc.Kind.NOTE, -1), 0, Prep.TRUNC_MARKER, List.of()));
+        return maxBodyLines > 0 ? window(out, maxBodyLines) : out;
+    }
+
+    /** Body rows of context kept around a highlight when a long body is windowed. */
+    static final int CONTEXT_ROWS = 3;
+
+    private static VLine marker() {
+        return new VLine(new Doc.Line(Prep.TRUNC_MARKER, Doc.Kind.NOTE, -1), 0, Prep.TRUNC_MARKER, List.of());
+    }
+
+    /**
+     * Limits the body to max rows. Without highlights below the first max rows that is simply the first max rows plus a
+     * truncation marker. When a highlight (profile rule, manual or editor selection) would be cut off, the body becomes
+     * windows of CONTEXT_ROWS rows around the highlighted rows, with a marker before, between and after the windows.
+     * If every highlighted row cannot fit, rule matches are dropped as anchors first, then the window starts at the first
+     * selection/manual highlight. Headers are always kept.
+     */
+    static List<VLine> window(List<VLine> rows, int max) {
+        List<Integer> body = new ArrayList<>(); // indices of body rows in rows
+        for (int i = 0; i < rows.size(); i++) if (rows.get(i).src().kind == Doc.Kind.BODY) body.add(i);
+        int nb = body.size();
+        if (nb <= max) return rows;
+        List<Integer> anySpan = new ArrayList<>(), pinned = new ArrayList<>(); // positions in body
+        for (int p = 0; p < nb; p++) {
+            List<Doc.Span> sp = rows.get(body.get(p)).spans();
+            if (!sp.isEmpty()) anySpan.add(p);
+            if (sp.stream().anyMatch(s -> s.rule() < 0)) pinned.add(p);
+        }
+        boolean[] keep = new boolean[nb];
+        if (anySpan.isEmpty() || anySpan.get(anySpan.size() - 1) < max) { // everything highlighted is in the first max rows
+            java.util.Arrays.fill(keep, 0, max, true);
+        } else if (!fit(keep, anySpan, max) && !fit(keep, pinned, max)) {
+            java.util.Arrays.fill(keep, false);
+            int from = pinned.isEmpty() ? 0 : Math.max(0, pinned.get(0) - 1);
+            java.util.Arrays.fill(keep, from, Math.min(nb, from + max), true);
+        }
+        List<VLine> out = new ArrayList<>();
+        int p = 0;
+        boolean gap = false;
+        for (int i = 0; i < rows.size(); i++) {
+            if (p < nb && body.get(p) == i) {
+                if (keep[p]) { out.add(rows.get(i)); gap = false; }
+                else if (!gap) { out.add(marker()); gap = true; }
+                p++;
+            } else out.add(rows.get(i));
+        }
         return out;
+    }
+
+    /** Marks the anchors with CONTEXT_ROWS (shrinking to 0) rows around them when that stays within max rows. */
+    private static boolean fit(boolean[] keep, List<Integer> anchors, int max) {
+        if (anchors.isEmpty()) return false;
+        for (int c = CONTEXT_ROWS; c >= 0; c--) {
+            java.util.Arrays.fill(keep, false);
+            int n = 0;
+            for (int a : anchors) {
+                for (int q = Math.max(0, a - c); q <= Math.min(keep.length - 1, a + c); q++) if (!keep[q]) { keep[q] = true; n++; }
+            }
+            if (n <= max) return true;
+        }
+        java.util.Arrays.fill(keep, false);
+        return false;
     }
 }

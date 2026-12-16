@@ -18,6 +18,10 @@ public final class Opts {
     public Integer width;
     /** Image scale for this capture (null = profile). */
     public Integer scale;
+    /** Full URL bar for this capture (null = profile). */
+    public Boolean showUrl;
+    /** Body rows shown for this capture (0 = all; null = profile). Longer bodies are cut around the highlights. */
+    public Integer maxBodyLines;
     /** Set by the renderer: the scale actually used (it can be lowered to keep huge images within memory); drives the DPI metadata. */
     public int appliedScale = 1;
 

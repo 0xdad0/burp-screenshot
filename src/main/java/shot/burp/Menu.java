@@ -2,6 +2,7 @@ package shot.burp;
 
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.ui.contextmenu.ContextMenuEvent;
+import burp.api.montoya.ui.hotkey.HotKeyEvent;
 import burp.api.montoya.ui.contextmenu.ContextMenuItemsProvider;
 import burp.api.montoya.ui.contextmenu.MessageEditorHttpRequestResponse;
 import shot.core.*;
@@ -13,6 +14,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
@@ -27,21 +29,40 @@ final class Menu implements ContextMenuItemsProvider {
 
     Menu(ScreenshotExtension ext) { this.ext = ext; }
 
-    @Override
-    public List<Component> provideMenuItems(ContextMenuEvent e) {
+    /** The message(s) an action applies to: the open editor's message (plus its text selection) or the selected table rows. */
+    private record Pick(List<HttpRequestResponse> items, Sel sel) {}
+
+    private Pick pick(Optional<MessageEditorHttpRequestResponse> editor, List<HttpRequestResponse> selected) {
         List<HttpRequestResponse> items = new ArrayList<>();
         Sel sel = null;
-        var editor = e.messageEditorRequestResponse();
         if (editor.isPresent()) {
             items.add(editor.get().requestResponse());
             sel = selection(editor.get());
         } else {
-            for (HttpRequestResponse rr : e.selectedRequestResponses()) {
+            for (HttpRequestResponse rr : selected) {
                 if (rr != null && rr.request() != null && items.size() < MAX_ROWS) items.add(rr);
             }
         }
+        return new Pick(items, sel);
+    }
+
+    /** Hotkey: opens the screenshot mode window for the message under focus (editor or the first selected row). */
+    void screenshotMode(HotKeyEvent e) {
+        Pick p = pick(e.messageEditorRequestResponse(), e.selectedRequestResponses());
+        if (p.items().isEmpty()) {
+            ext.api().logging().raiseInfoEvent("Burp Screenshot: select a message first");
+            return;
+        }
+        Settings s = ext.settings();
+        SwingUtilities.invokeLater(() -> edit(p.items(), s, Opts.from(s), p.sel()));
+    }
+
+    @Override
+    public List<Component> provideMenuItems(ContextMenuEvent e) {
+        Pick p = pick(e.messageEditorRequestResponse(), e.selectedRequestResponses());
+        List<HttpRequestResponse> items = p.items();
         if (items.isEmpty()) return List.of();
-        Sel fsel = sel;
+        Sel fsel = p.sel();
         JMenuItem dialog = new JMenuItem("Screenshot request/response");
         dialog.addActionListener(a -> {
             CaptureDialog.Result r = CaptureDialog.show(ext.api().userInterface().swingUtils().suiteFrame(), ext.profiles(), fsel != null);
@@ -51,6 +72,7 @@ final class Menu implements ContextMenuItemsProvider {
             if (r.saveAsDefault()) {
                 Opts o = r.opts();
                 if (o.width != null) s.width = o.width;
+                if (o.showUrl != null) s.showUrl = o.showUrl;
                 s.mode = o.mode; s.format = o.format; s.theme = o.theme; s.clipboard = o.clipboard; s.save = o.save;
             }
             ext.persist(); // also stores the active profile choice
@@ -122,7 +144,8 @@ final class Menu implements ContextMenuItemsProvider {
                 elapsed = t.get().timeBetweenRequestSentAndEndOfResponse().toMillis() + " ms";
         } catch (RuntimeException ignored) { }
         ctx.put("elapsed", elapsed);
-        ctx.put("url", rr.request().url());
+        var svc = rr.httpService() != null ? rr.httpService() : rr.request().httpService();
+        ctx.put("url", (svc.secure() ? "https" : "http") + "://" + svc.host() + ":" + svc.port() + rr.request().path()); // complete, as Caido shows it
         ext.setLast(req, res);
         return new Job(req, res, ctx);
     }

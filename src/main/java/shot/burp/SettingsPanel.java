@@ -39,7 +39,8 @@ final class SettingsPanel extends JPanel {
     private final JComboBox<String> font = new JComboBox<>(new String[]{"Consolas", "Monospaced", "Courier New", "Menlo", "DejaVu Sans Mono", "JetBrains Mono"});
     private final JCheckBox wrap = new JCheckBox("Wrap long lines (off: truncate with ...)");
     private final JCheckBox prettyJson = new JCheckBox("Pretty-print JSON, XML and HTML bodies"), colorJson = new JCheckBox("Color JSON tokens"),
-            showLabels = new JCheckBox("Title bars"), showStatus = new JCheckBox("Status line on the response bar (HTTP 200 OK, 1.2 KB, 85 ms)");
+            showLabels = new JCheckBox("Title bars"), showStatus = new JCheckBox("Status line on the response bar (HTTP 200 OK, 1.2 KB, 85 ms)"),
+            showUrl = new JCheckBox("Complete URL bar above the panes (https://host:443/path?query)");
     private final JSpinner scale = spin(2, 1, Settings.MAX_SCALE);
     private final JCheckBox callouts = new JCheckBox("Numbered badges on highlights"), calloutLegend = new JCheckBox("Legend strip under the image (rule or selection text per badge)");
     private final JTextField quickWidths = new JTextField(20), reqLabel = new JTextField(10), resLabel = new JTextField(10);
@@ -104,9 +105,31 @@ final class SettingsPanel extends JPanel {
         for (JButton b : new JButton[]{pNew, pDup, pRen, pDel, imp, exp}) r1.add(b);
         r2.add(saveB); r2.add(reset);
         r2.add(new JLabel("Save writes the form into the selected profile; the quick action and the capture dialog use it."));
-        JPanel top = new JPanel(new GridLayout(2, 1));
+        JPanel r3 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
+        JTextField hotkeyField = new JTextField(ext.hotkey(), 14);
+        hotkeyField.setEditable(false);
+        hotkeyField.setToolTipText("Click, then press the combination (at least one of Ctrl, Alt, Shift or Meta plus a key)");
+        hotkeyField.addKeyListener(new java.awt.event.KeyAdapter() {
+            @Override public void keyPressed(java.awt.event.KeyEvent e) {
+                int k = e.getKeyCode();
+                if (k == java.awt.event.KeyEvent.VK_CONTROL || k == java.awt.event.KeyEvent.VK_ALT || k == java.awt.event.KeyEvent.VK_SHIFT
+                        || k == java.awt.event.KeyEvent.VK_META || e.getModifiersEx() == 0) return;
+                String c = (e.isControlDown() ? "Ctrl+" : "") + (e.isAltDown() ? "Alt+" : "") + (e.isShiftDown() ? "Shift+" : "")
+                        + (e.isMetaDown() ? "Meta+" : "") + java.awt.event.KeyEvent.getKeyText(k);
+                hotkeyField.setText(c);
+                e.consume();
+            }
+        });
+        JButton hotkeyApply = new JButton("Apply");
+        hotkeyApply.addActionListener(a -> {
+            String err = ext.setHotkey(hotkeyField.getText().trim());
+            if (err != null) { hotkeyField.setText(ext.hotkey()); JOptionPane.showMessageDialog(this, "Hotkey not accepted by Burp: " + err); }
+        });
+        r3.add(new JLabel("Screenshot mode hotkey:")); r3.add(hotkeyField); r3.add(hotkeyApply);
+        r3.add(new JLabel("Click the field and press the combination, then Apply. Opens the screenshot mode for the selected message."));
+        JPanel top = new JPanel(new GridLayout(3, 1));
         top.setBorder(BorderFactory.createTitledBorder("Profile"));
-        top.add(r1); top.add(r2);
+        top.add(r1); top.add(r2); top.add(r3);
         add(top, BorderLayout.NORTH);
 
         // ---- Output tab
@@ -147,7 +170,7 @@ final class SettingsPanel extends JPanel {
         row(img, "", prettyJson); row(img, "", colorJson);
         JPanel labels = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         labels.add(showLabels); labels.add(new JLabel("Request")); labels.add(reqLabel); labels.add(new JLabel("Response")); labels.add(resLabel);
-        row(img, "", labels); row(img, "", showStatus);
+        row(img, "", labels); row(img, "", showStatus); row(img, "", showUrl);
 
         JPanel sbs = section("Side by side");
         row(sbs, "Request share (% of 2 x width)", ratio); row(sbs, "Gap (px)", gap); row(sbs, "", stretch);
@@ -330,7 +353,7 @@ final class SettingsPanel extends JPanel {
             quickWidths.setText(s.quickWidths); width.setValue(s.width); fontSize.setValue(s.fontSize); padding.setValue(s.padding); maxBody.setValue(s.maxBodyLines);
             font.setSelectedItem(s.fontFamily); wrap.setSelected(s.wrap);
             prettyJson.setSelected(s.prettyJson); colorJson.setSelected(s.colorJson); showLabels.setSelected(s.showLabels);
-            reqLabel.setText(s.requestLabel); resLabel.setText(s.responseLabel); showStatus.setSelected(s.showStatus);
+            reqLabel.setText(s.requestLabel); resLabel.setText(s.responseLabel); showStatus.setSelected(s.showStatus); showUrl.setSelected(s.showUrl);
             ratio.setValue(s.sideRatio); gap.setValue(s.sideGap); stretch.setSelected(s.sideStretch); maxTotal.setValue(s.maxTotalWidth);
             textFormat.setSelectedItem(s.textFormat); textHeadings.setSelected(s.textHeadings);
             textProcess.setSelected(s.textProcess); textTruncate.setSelected(s.textTruncate);
@@ -357,7 +380,7 @@ final class SettingsPanel extends JPanel {
         s.maxBodyLines = (Integer) maxBody.getValue();
         s.fontFamily = String.valueOf(font.getEditor().getItem()).trim(); s.wrap = wrap.isSelected();
         s.prettyJson = prettyJson.isSelected(); s.colorJson = colorJson.isSelected(); s.showLabels = showLabels.isSelected();
-        s.requestLabel = reqLabel.getText(); s.responseLabel = resLabel.getText(); s.showStatus = showStatus.isSelected();
+        s.requestLabel = reqLabel.getText(); s.responseLabel = resLabel.getText(); s.showStatus = showStatus.isSelected(); s.showUrl = showUrl.isSelected();
         s.sideRatio = (Integer) ratio.getValue(); s.sideGap = (Integer) gap.getValue(); s.sideStretch = stretch.isSelected();
         s.maxTotalWidth = (Integer) maxTotal.getValue();
         s.textFormat = (TextCopy.Format) textFormat.getSelectedItem(); s.textHeadings = textHeadings.isSelected();

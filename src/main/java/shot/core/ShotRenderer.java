@@ -72,7 +72,7 @@ public final class ShotRenderer {
         String[] label = new String[n], status = new String[n];
         for (int i = 0; i < n; i++) {
             Doc d = docs.get(i);
-            panels.add(Layout.layout(d, fm::charWidth, plan.widths()[i] - 2 * pad, s.wrap, s.maxBodyLines));
+            panels.add(Layout.layout(d, fm::charWidth, plan.widths()[i] - 2 * pad, s.wrap, o.maxBodyLines != null ? o.maxBodyLines : s.maxBodyLines));
             label[i] = s.showLabels ? (d.request ? s.requestLabel : s.responseLabel) : "";
             status[i] = !d.request && (o.overrides != null && o.overrides.status != null ? o.overrides.status : s.showStatus) ? status(res, "{status}, {size}, {elapsed}", ctx) : "";
             bar[i] = label[i].isEmpty() && status[i].isEmpty() ? 0 : barH;
@@ -107,6 +107,24 @@ public final class ShotRenderer {
         Font small = font.deriveFont(Math.max(8f, s.fontSize - 2f));
         int capH = caption.isEmpty() ? 0 : fontHeight(small) + pad / 2 + 2;
 
+        // optional URL bar above the panes: "URL" + the complete URL, wrapped at any character
+        String url = (o.showUrl != null ? o.showUrl : s.showUrl) ? ctx.getOrDefault("url", "").trim() : "";
+        List<String> urlRows = new ArrayList<>();
+        int urlX = pad + fm.stringWidth("URL") + pad;
+        if (!url.isEmpty()) {
+            StringBuilder cur = new StringBuilder();
+            int cw = 0;
+            for (char ch : url.toCharArray()) {
+                int cwid = fm.charWidth(ch);
+                if (cw + cwid > w - pad - urlX && cur.length() > 0) { urlRows.add(cur.toString()); cur.setLength(0); cw = 0; }
+                cur.append(ch);
+                cw += cwid;
+            }
+            urlRows.add(cur.toString());
+        }
+        int urlRowH = fm.getHeight() + 2, urlH = urlRows.isEmpty() ? 0 : urlRows.size() * urlRowH + pad + 1;
+        h += urlH;
+
         int want = k;
         while (k > 1 && (long) w * k * (h + legH + capH) * k > MAX_PIXELS) k--; // keep huge captures within memory
         if (k < want) o.notes.add("image scale lowered from " + want + "x to " + k + "x (the image would exceed " + MAX_PIXELS / 1_000_000 + " megapixels)");
@@ -117,6 +135,20 @@ public final class ShotRenderer {
         g.scale(k, k); // everything below is drawn in 1x layout coordinates; k only multiplies the pixels
         g.setColor(new Color(pal.bg));
         g.fillRect(0, 0, w, h + legH + capH);
+        if (urlH > 0) {
+            g.setColor(new Color(pal.bar));
+            g.fillRect(0, 0, w, urlH);
+            g.setColor(new Color(pal.sep));
+            g.fillRect(0, urlH - 1, w, 1);
+            g.setFont(font.deriveFont(Font.BOLD));
+            g.setColor(new Color(pal.muted));
+            g.drawString("URL", pad, pad / 2 + fm.getAscent());
+            g.setFont(font);
+            g.setColor(new Color(pal.fg));
+            for (int i = 0; i < urlRows.size(); i++) g.drawString(urlRows.get(i), urlX, pad / 2 + fm.getAscent() + i * urlRowH);
+            g.translate(0, urlH);
+            h -= urlH; // the rest is laid out below the bar; the image is urlH taller
+        }
         for (int i = 0; i < n; i++) {
             int ox = side && i == 1 ? plan.widths()[0] + plan.gap() : 0, oy = side || i == 0 ? 0 : ph[0] + 1;
             if (bar[i] > 0) drawBar(g, font, fm, pal, ox, oy, plan.widths()[i], bar[i], pad, label[i], status[i]);

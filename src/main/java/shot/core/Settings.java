@@ -40,6 +40,8 @@ public final class Settings {
     public boolean callouts = false, calloutLegend = false;
     public boolean prettyJson = false, colorJson = true;
     public boolean showLabels = true, showStatus = false;
+    /** Full URL (scheme, host, port, path and query) on a bar above the panes. */
+    public boolean showUrl = false;
     public String requestLabel = "Request", responseLabel = "Response";
     // side by side: request pane share in percent (of 2*width), gap in px, same-height panes, max image width (0 = off)
     public int sideRatio = 50, sideGap = 1, maxTotalWidth = 2400;
@@ -96,7 +98,7 @@ public final class Settings {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("quickWidths", normalizeWidths(quickWidths)); m.put("width", width); m.put("fontFamily", fontFamily); m.put("fontSize", fontSize); m.put("padding", padding);
         m.put("wrap", wrap); m.put("maxBodyLines", maxBodyLines); m.put("prettyJson", prettyJson); m.put("colorJson", colorJson);
-        m.put("showLabels", showLabels); m.put("requestLabel", requestLabel); m.put("responseLabel", responseLabel); m.put("showStatus", showStatus);
+        m.put("showLabels", showLabels); m.put("requestLabel", requestLabel); m.put("responseLabel", responseLabel); m.put("showStatus", showStatus); m.put("showUrl", showUrl);
         m.put("sideRatio", sideRatio); m.put("sideGap", sideGap); m.put("sideStretch", sideStretch); m.put("maxTotalWidth", maxTotalWidth);
         m.put("mode", mode.name()); m.put("format", format.name()); m.put("theme", theme.name());
         m.put("clipboard", clipboard); m.put("save", save); m.put("outputDir", outputDir);
@@ -128,7 +130,7 @@ public final class Settings {
         s.wrap = b(m, "wrap", s.wrap); s.maxBodyLines = i(m, "maxBodyLines", s.maxBodyLines);
         s.prettyJson = b(m, "prettyJson", s.prettyJson); s.colorJson = b(m, "colorJson", s.colorJson);
         s.showLabels = b(m, "showLabels", s.showLabels); s.requestLabel = str(m, "requestLabel", s.requestLabel);
-        s.responseLabel = str(m, "responseLabel", s.responseLabel); s.showStatus = b(m, "showStatus", s.showStatus);
+        s.responseLabel = str(m, "responseLabel", s.responseLabel); s.showStatus = b(m, "showStatus", s.showStatus); s.showUrl = b(m, "showUrl", s.showUrl);
         s.sideRatio = Math.min(80, Math.max(20, i(m, "sideRatio", s.sideRatio))); s.sideGap = Math.max(0, i(m, "sideGap", s.sideGap));
         s.sideStretch = b(m, "sideStretch", s.sideStretch); s.maxTotalWidth = Math.max(0, i(m, "maxTotalWidth", s.maxTotalWidth));
         s.mode = en(Mode.class, m.get("mode"), s.mode); s.format = en(Format.class, m.get("format"), s.format);

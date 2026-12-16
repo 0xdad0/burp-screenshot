@@ -21,12 +21,13 @@ final class CaptureDialog {
         JComboBox<Settings.Theme> theme = new JComboBox<>(Settings.Theme.values());
         JSpinner wsp = new JSpinner(new SpinnerNumberModel(900, Settings.MIN_WIDTH, Settings.MAX_WIDTH, 50));
         JCheckBox clip = new JCheckBox("Copy image to clipboard"), save = new JCheckBox("Save to file"),
+                url = new JCheckBox("Include the complete URL (scheme, host, port, path)"),
                 sel = new JCheckBox("Highlight the current editor selection", hasSelection), def = new JCheckBox("Remember these choices in the profile");
         sel.setEnabled(hasSelection);
         Runnable fill = () -> { // pre-fill everything from the chosen profile
             Settings s = profiles.get((String) prof.getSelectedItem());
             mode.setSelectedItem(s.mode); fmt.setSelectedItem(s.format); theme.setSelectedItem(s.theme);
-            clip.setSelected(s.clipboard); save.setSelected(s.save); wsp.setValue(s.width);
+            url.setSelected(s.showUrl); clip.setSelected(s.clipboard); save.setSelected(s.save); wsp.setValue(s.width);
             save.setText("Save to file (" + s.outputDir + ")");
         };
         prof.addActionListener(a -> fill.run());
@@ -44,7 +45,7 @@ final class CaptureDialog {
             c.gridx = 1; c.weightx = 1; p.add(comps[i], c);
         }
         c.gridx = 0; c.gridwidth = 2;
-        for (JCheckBox cb : new JCheckBox[]{clip, save, sel, def}) { c.gridy++; p.add(cb, c); }
+        for (JCheckBox cb : new JCheckBox[]{clip, save, url, sel, def}) { c.gridy++; p.add(cb, c); }
 
         final Result[] out = new Result[1];
         java.util.function.Consumer<Boolean> finish = editMode -> {
@@ -58,12 +59,13 @@ final class CaptureDialog {
             o.theme = (Settings.Theme) theme.getSelectedItem();
             o.style = profiles.get((String) prof.getSelectedItem()).hlStyle;
             o.width = (Integer) wsp.getValue();
+            o.showUrl = url.isSelected();
             o.clipboard = clip.isSelected(); o.save = save.isSelected();
             o.highlightSelection = sel.isSelected();
             out[0] = new Result((String) prof.getSelectedItem(), o, def.isSelected(), editMode);
             dlg.dispose();
         };
-        JButton ok = new JButton("Capture"), cancel = new JButton("Cancel"), edit = new JButton("Edit highlights...");
+        JButton ok = new JButton("Capture"), cancel = new JButton("Cancel"), edit = new JButton("Screenshot mode...");
         edit.setToolTipText("Open the interactive editor: manual highlights, per-capture header toggles and a live preview");
         edit.addActionListener(a -> finish.accept(true));
         ok.addActionListener(a -> finish.accept(false));
